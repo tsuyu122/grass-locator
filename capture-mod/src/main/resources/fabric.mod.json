@@ -1,0 +1,8 @@
+{
+  "schemaVersion": 1,
+  "id": "grasscapture",
+  "version": "1.0.0",
+  "name": "Grass Capture",
+  "environment": "client",
+  "mixins": ["grasscapture.mixins.json"]
+}

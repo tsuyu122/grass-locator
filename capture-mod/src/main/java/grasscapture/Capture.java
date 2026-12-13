@@ -1,0 +1,292 @@
+package grasscapture;
+
+import com.google.gson.Gson;
+import com.google.gson.GsonBuilder;
+import com.mojang.blaze3d.platform.NativeImage;
+import java.io.File;
+import java.io.Reader;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Random;
+import net.minecraft.client.Camera;
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.Screenshot;
+import net.minecraft.client.gui.screens.TitleScreen;
+import net.minecraft.client.renderer.block.model.BakedQuad;
+import net.minecraft.client.renderer.texture.TextureAtlasSprite;
+import net.minecraft.client.resources.model.BakedModel;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
+import net.minecraft.core.registries.Registries;
+import net.minecraft.server.MinecraftServer;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.util.RandomSource;
+import net.minecraft.world.Difficulty;
+import net.minecraft.world.level.GameRules;
+import net.minecraft.world.level.GameType;
+import net.minecraft.world.level.LevelSettings;
+import net.minecraft.world.level.WorldDataConfiguration;
+import net.minecraft.world.level.block.Block;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.levelgen.WorldOptions;
+import net.minecraft.world.level.levelgen.presets.WorldPresets;
+
+/**
+ * Takes the screenshots listed in the file given by -Dcapture.jobs and writes the ground truth of
+ * each one. All randomness lives in the Python script that writes the jobs; this class only builds
+ * the scene, takes the picture and records what the game actually drew.
+ */
+public final class Capture {
+    private static final Gson GSON = new GsonBuilder().create();
+
+    public static final class Job {
+        String name;
+        int x, y, z;          // centre of the platform (y = ground block)
+        int radius = 24;
+        double plants;        // share of grass blocks with short grass on top
+        double relief;        // share of columns raised by one block
+        double mix;           // share of columns that are dirt path, dirt or sand
+        boolean terrace;      // one side of the platform a block higher, the other a block lower
+        long sceneSeed;
+        double camX, camZ;    // camera offset from the centre
+        double camHeight;     // eye height above the top of the ground
+        float yaw, pitch;
+        int fov = 70;
+        int width = 1280, height = 720;
+        int time = 6000;
+        boolean f3;
+    }
+
+    private static final class Plan {
+        String out;
+        List<Job> jobs;
+    }
+
+    private enum Phase { BOOT, LOADING, SETUP, SETTLE, SHOOT, DONE }
+
+    private static Phase phase = Phase.BOOT;
+    private static Plan plan;
+    private static int index;
+    private static int wait;
+    private static boolean built;
+
+    public static void tick(Minecraft mc) {
+        String path = System.getProperty("capture.jobs");
+        if (path == null || phase == Phase.DONE) return;
+        try {
+            step(mc, path);
+        } catch (Exception e) {
+            e.printStackTrace();
+            phase = Phase.DONE;
+            mc.stop();
+        }
+    }
+
+    private static void step(Minecraft mc, String path) throws Exception {
+        if (wait > 0) {
+            wait--;
+            return;
+        }
+        switch (phase) {
+            case BOOT -> {
+                if (!(mc.screen instanceof TitleScreen) || mc.getOverlay() != null) return;
+                try (Reader reader = Files.newBufferedReader(Path.of(path))) {
+                    plan = GSON.fromJson(reader, Plan.class);
+                }
+                Files.createDirectories(Path.of(plan.out));
+                configure(mc);
+                createWorld(mc);
+                phase = Phase.LOADING;
+            }
+            case LOADING -> {
+                if (mc.player == null || mc.level == null || mc.getSingleplayerServer() == null) return;
+                wait = 40;
+                phase = Phase.SETUP;
+            }
+            case SETUP -> {
+                if (index >= plan.jobs.size()) {
+                    phase = Phase.DONE;
+                    mc.stop();
+                    return;
+                }
+                setUp(mc, plan.jobs.get(index));
+                built = false;
+                wait = 20;
+                phase = Phase.SETTLE;
+            }
+            case SETTLE -> {
+                Job job = plan.jobs.get(index);
+                if (!built) {
+                    MinecraftServer server = mc.getSingleplayerServer();
+                    server.submit(() -> build(server.overworld(), job)).join();
+                    built = true;
+                    wait = 40;
+                    return;
+                }
+                if (!mc.levelRenderer.hasRenderedAllSections()) {
+                    wait = 5;
+                    return;
+                }
+                wait = 10;
+                phase = Phase.SHOOT;
+            }
+            case SHOOT -> {
+                shoot(mc, plan.jobs.get(index));
+                index++;
+                phase = Phase.SETUP;
+            }
+            default -> { }
+        }
+    }
+
+    private static void configure(Minecraft mc) {
+        mc.options.pauseOnLostFocus = false;
+        mc.options.bobView().set(false);
+        mc.options.fovEffectScale().set(0.0);
+        mc.options.renderDistance().set(8);
+        mc.options.gamma().set(0.5);
+    }
+
+    private static void createWorld(Minecraft mc) {
+        LevelSettings settings = new LevelSettings("grasscapture", GameType.SPECTATOR, false,
+                Difficulty.PEACEFUL, true, new GameRules(), WorldDataConfiguration.DEFAULT);
+        String name = "grasscapture-" + System.currentTimeMillis();
+        mc.createWorldOpenFlows().createFreshLevel(name, settings, new WorldOptions(1L, false, false),
+                access -> access.registryOrThrow(Registries.WORLD_PRESET)
+                        .getHolderOrThrow(WorldPresets.FLAT).value().createWorldDimensions(),
+                mc.screen);
+    }
+
+    private static void setUp(Minecraft mc, Job job) {
+        mc.options.hideGui = !job.f3;
+        mc.options.fov().set(job.fov);
+        if (job.f3 != mc.getDebugOverlay().showDebugScreen()) mc.getDebugOverlay().toggleOverlay();
+        if (mc.getWindow().getWidth() != job.width || mc.getWindow().getHeight() != job.height) {
+            mc.getWindow().setWindowed(job.width, job.height);
+        }
+        MinecraftServer server = mc.getSingleplayerServer();
+        server.submit(() -> {
+            ServerLevel level = server.overworld();
+            level.getGameRules().getRule(GameRules.RULE_DAYLIGHT).set(false, server);
+            level.getGameRules().getRule(GameRules.RULE_WEATHER_CYCLE).set(false, server);
+            level.getGameRules().getRule(GameRules.RULE_RANDOMTICKING).set(0, server);
+            level.getGameRules().getRule(GameRules.RULE_DOMOBSPAWNING).set(false, server);
+            level.setDayTime(job.time);
+            ServerPlayer player = server.getPlayerList().getPlayers().get(0);
+            player.setGameMode(GameType.SPECTATOR);
+            double feet = job.y + 1 + job.camHeight - player.getEyeHeight();
+            player.teleportTo(level, job.x + job.camX, feet, job.z + job.camZ, job.yaw, job.pitch);
+        }).join();
+    }
+
+    private static void build(ServerLevel level, Job job) {
+        Random random = new Random(job.sceneSeed);
+        BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos();
+        int flags = Block.UPDATE_CLIENTS | Block.UPDATE_KNOWN_SHAPE;
+        Block[] others = { Blocks.DIRT_PATH, Blocks.DIRT, Blocks.SAND };
+        double angle = random.nextDouble() * Math.PI * 2;
+        for (int dx = -job.radius; dx <= job.radius; dx++) {
+            for (int dz = -job.radius; dz <= job.radius; dz++) {
+                boolean raised = random.nextDouble() < job.relief;
+                boolean plant = random.nextDouble() < job.plants;
+                Block surface = Blocks.GRASS_BLOCK;
+                // Patches of 2x2 columns, like the paths of a village.
+                long patch = job.sceneSeed * 31 + ((dx >> 1) * 1000003L) + (dz >> 1);
+                Random patchRandom = new Random(patch);
+                patchRandom.nextInt();
+                if (patchRandom.nextDouble() < job.mix) surface = others[patchRandom.nextInt(others.length)];
+                int top = job.y + (raised ? 1 : 0);
+                if (job.terrace) {
+                    double side = dx * Math.cos(angle) + dz * Math.sin(angle);
+                    if (side > 4) top = job.y + 1;
+                    if (side < -4) top = job.y - 1;
+                }
+                for (int y = job.y - 3; y <= job.y + 2; y++) {
+                    pos.set(job.x + dx, y, job.z + dz);
+                    Block block = y < top ? Blocks.DIRT : y == top ? surface : Blocks.AIR;
+                    if (y == top + 1 && plant && surface == Blocks.GRASS_BLOCK) block = Blocks.SHORT_GRASS;
+                    level.setBlock(pos, block.defaultBlockState(), flags);
+                }
+            }
+        }
+    }
+
+    private static void shoot(Minecraft mc, Job job) throws Exception {
+        File image = new File(plan.out, job.name + ".png");
+        try (NativeImage shot = Screenshot.takeScreenshot(mc.getMainRenderTarget())) {
+            shot.writeToFile(image);
+        }
+
+        Camera camera = mc.gameRenderer.getMainCamera();
+        Map<String, Object> truth = new LinkedHashMap<>();
+        truth.put("version", net.minecraft.SharedConstants.getCurrentVersion().getName());
+        truth.put("camera", new double[] {
+                camera.getPosition().x, camera.getPosition().y, camera.getPosition().z });
+        truth.put("yaw", camera.getYRot());
+        truth.put("pitch", camera.getXRot());
+        truth.put("fov", job.fov);
+        truth.put("width", mc.getMainRenderTarget().width);
+        truth.put("height", mc.getMainRenderTarget().height);
+        truth.put("plants", job.plants);
+        truth.put("relief", job.relief);
+        truth.put("mix", job.mix);
+        truth.put("ground", job.y);
+        truth.put("blocks", topFaces(mc, job));
+        Files.writeString(Path.of(plan.out, job.name + ".json"), GSON.toJson(truth));
+        System.out.println("[grasscapture] " + (index + 1) + "/" + plan.jobs.size() + " " + job.name);
+    }
+
+    /** Every exposed top face: block position, block id and the UVs the game uses (x, z, u, v). */
+    private static List<Object> topFaces(Minecraft mc, Job job) {
+        List<Object> blocks = new ArrayList<>();
+        RandomSource random = RandomSource.create();
+        BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos();
+        for (int dx = -job.radius; dx <= job.radius; dx++) {
+            for (int dz = -job.radius; dz <= job.radius; dz++) {
+                for (int y = job.y - 1; y <= job.y + 1; y++) {
+                    pos.set(job.x + dx, y, job.z + dz);
+                    BlockState state = mc.level.getBlockState(pos);
+                    String id = null;
+                    if (state.is(Blocks.GRASS_BLOCK)) id = "grass";
+                    if (state.is(Blocks.DIRT_PATH)) id = "path";
+                    if (state.is(Blocks.DIRT)) id = "dirt";
+                    if (state.is(Blocks.SAND)) id = "sand";
+                    BlockState above = mc.level.getBlockState(pos.above());
+                    if (id == null || above.isSolidRender(mc.level, pos.above())) continue;
+                    BakedModel model = mc.getBlockRenderer().getBlockModel(state);
+                    // Full cubes list the top under Direction.UP, lower ones (paths) under null.
+                    for (Direction side : new Direction[] { Direction.UP, null }) {
+                        random.setSeed(state.getSeed(pos));
+                        for (BakedQuad quad : model.getQuads(state, side, random)) {
+                            if (quad.getDirection() != Direction.UP) continue;
+                            TextureAtlasSprite sprite = quad.getSprite();
+                            int[] data = quad.getVertices();
+                            float[] uv = new float[16];
+                            for (int i = 0; i < 4; i++) {
+                                int o = i * 8;
+                                uv[i * 4] = Float.intBitsToFloat(data[o]);
+                                uv[i * 4 + 1] = Float.intBitsToFloat(data[o + 2]);
+                                uv[i * 4 + 2] = (Float.intBitsToFloat(data[o + 4]) - sprite.getU0())
+                                        / (sprite.getU1() - sprite.getU0());
+                                uv[i * 4 + 3] = (Float.intBitsToFloat(data[o + 5]) - sprite.getV0())
+                                        / (sprite.getV1() - sprite.getV0());
+                            }
+                            Map<String, Object> block = new LinkedHashMap<>();
+                            block.put("p", new int[] { pos.getX(), pos.getY(), pos.getZ() });
+                            block.put("id", id);
+                            block.put("uv", uv);
+                            blocks.add(block);
+                        }
+                    }
+                }
+            }
+        }
+        return blocks;
+    }
+}

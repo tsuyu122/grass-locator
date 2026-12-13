@@ -1,0 +1,27 @@
+plugins {
+    id 'net.fabricmc.fabric-loom-remap' version '1.14.10'
+}
+
+def mc = findProperty('mc') ?: '1.21.1'
+
+dependencies {
+    minecraft "com.mojang:minecraft:${mc}"
+    mappings loom.officialMojangMappings()
+    modImplementation 'net.fabricmc:fabric-loader:0.20.1'
+}
+
+java {
+    toolchain.languageVersion = JavaLanguageVersion.of(21)
+}
+
+loom {
+    runs {
+        client {
+            // -Pjobs=<file> tells the mod what to photograph
+            if (project.hasProperty('jobs')) {
+                vmArg "-Dcapture.jobs=${project.property('jobs')}"
+            }
+            programArgs '--width', '1280', '--height', '720'
+        }
+    }
+}

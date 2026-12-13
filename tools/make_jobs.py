@@ -1,0 +1,85 @@
+"""Write the list of screenshots the capture mod has to take.
+
+    python tools/make_jobs.py dev --seed 1
+"""
+import argparse
+import json
+import random
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+
+
+def job(rng, name, **overrides):
+    """A random scene: a platform at random coordinates and a camera above it."""
+    base = {
+        "name": name,
+        "x": rng.randint(-100_000, 100_000),
+        "y": rng.randint(50, 138),
+        "z": rng.randint(-100_000, 100_000),
+        "sceneSeed": rng.getrandbits(31),
+        "camX": round(rng.uniform(-2, 2), 3),
+        "camZ": round(rng.uniform(-2, 2), 3),
+        "camHeight": round(rng.uniform(1.6, 4.0), 3),
+        "yaw": round(rng.uniform(-180, 180), 2),
+        "pitch": round(rng.uniform(35, 65), 2),
+        "fov": 70,
+        "width": 1280,
+        "height": 720,
+    }
+    base.update(overrides)
+    return base
+
+
+def smoke(rng):
+    first = job(rng, "f3", f3=True, pitch=50.0, mix=0.4)
+    return [first, dict(first, name="clean", f3=False)]
+
+
+CONDITIONS = {
+    # name: (how many, fixed parameters)
+    "clean": (8, {}),
+    "1080p": (4, {"width": 1920, "height": 1017}),
+    "480p": (4, {"width": 854, "height": 480}),
+    "fov90": (3, {"fov": 90}),
+    "low": (4, {"pitch": 25.0}),
+    "plants10": (4, {"plants": 0.10}),
+    "plants30": (4, {"plants": 0.30}),
+    "bumps": (4, {"relief": 0.06}),
+}
+
+
+def mixed(rng):
+    jobs = []
+    for condition, (count, params) in CONDITIONS.items():
+        jobs += [job(rng, f"{condition}-{n}", **params) for n in range(count)]
+    # What a player's own screenshot looks like: standing or sneaking, village ground.
+    for n in range(12):
+        jobs.append(job(rng, f"player-{n}",
+                        camHeight=rng.choice([1.62, 1.62, 1.27]),
+                        pitch=round(rng.uniform(25, 50), 2),
+                        fov=rng.choice([70, 90, 110]),
+                        plants=0.08, mix=0.3, terrace=True,
+                        width=1920, height=1017))
+    return jobs
+
+
+SETS = {"smoke": smoke, "dev": mixed, "test": mixed}
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("set", choices=SETS)
+    parser.add_argument("--seed", type=int, default=1)
+    args = parser.parse_args()
+
+    out = ROOT / "data" / args.set
+    plan = {"out": out.as_posix(), "jobs": SETS[args.set](random.Random(args.seed))}
+    path = ROOT / "data" / f"{args.set}.jobs.json"
+    path.parent.mkdir(exist_ok=True)
+    path.write_text(json.dumps(plan, indent=1))
+    print(path)
+
+
+if __name__ == "__main__":
+    main()
