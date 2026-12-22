@@ -12,10 +12,11 @@ requires-python = ">=3.10"
 dependencies = ["numpy>=1.26", "opencv-python>=4.8", "scipy>=1.11", "pyopencl>=2024.1"]
 
 [project.optional-dependencies]
-gui = ["pillow>=10"]
+gui = ["pillow>=10", "tkinterdnd2>=0.4"]
 
 [project.scripts]
 grass-locator = "locator.cli:main"
+grass-locator-gui = "locator.gui:main"
 
 [tool.setuptools]
 packages = ["locator"]
