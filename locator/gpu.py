@@ -14,7 +14,14 @@ FILTER_MINIMUM = 12   # with fewer blocks on one level the exact pass is used in
 
 @lru_cache(maxsize=1)
 def _context():
-    devices = [d for p in cl.get_platforms() for d in p.get_devices()]
+    devices = []
+    for platform in cl.get_platforms():
+        # one type at a time: some drivers reject the query for all types at once
+        for kind in (cl.device_type.GPU, cl.device_type.CPU):
+            try:
+                devices += platform.get_devices(kind)
+            except cl.Error:
+                pass
     # GRASS_OPENCL_ANY=1 also accepts OpenCL on a CPU, which is how CI runs the kernels
     if not os.environ.get("GRASS_OPENCL_ANY"):
         devices = [d for d in devices if d.type & cl.device_type.GPU]
