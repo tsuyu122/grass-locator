@@ -21,7 +21,9 @@ import net.minecraft.client.renderer.texture.TextureAtlasSprite;
 import net.minecraft.client.resources.model.BakedModel;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
+import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.core.registries.Registries;
+import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
@@ -52,6 +54,7 @@ public final class Capture {
         double plants;        // share of grass blocks with short grass on top
         double relief;        // share of columns raised by one block
         double mix;           // share of columns that are dirt path, dirt or sand
+        String surface;       // "stone", "deepslate"...: the whole scene is made of this block
         boolean terrace;      // one side of the platform a block higher, the other a block lower
         long sceneSeed;
         double camX, camZ;    // camera offset from the centre
@@ -190,6 +193,8 @@ public final class Capture {
         BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos();
         int flags = Block.UPDATE_CLIENTS | Block.UPDATE_KNOWN_SHAPE;
         Block[] others = { Blocks.DIRT_PATH, Blocks.DIRT, Blocks.SAND };
+        Block solid = job.surface == null ? null
+                : BuiltInRegistries.BLOCK.get(ResourceLocation.withDefaultNamespace(job.surface));
         double angle = random.nextDouble() * Math.PI * 2;
         for (int dx = -job.radius; dx <= job.radius; dx++) {
             for (int dz = -job.radius; dz <= job.radius; dz++) {
@@ -201,6 +206,7 @@ public final class Capture {
                 Random patchRandom = new Random(patch);
                 patchRandom.nextInt();
                 if (patchRandom.nextDouble() < job.mix) surface = others[patchRandom.nextInt(others.length)];
+                if (solid != null) surface = solid;
                 int top = job.y + (raised ? 1 : 0);
                 if (job.terrace) {
                     double side = dx * Math.cos(angle) + dz * Math.sin(angle);
@@ -209,7 +215,8 @@ public final class Capture {
                 }
                 for (int y = job.y - 3; y <= job.y + 2; y++) {
                     pos.set(job.x + dx, y, job.z + dz);
-                    Block block = y < top ? Blocks.DIRT : y == top ? surface : Blocks.AIR;
+                    Block below = solid != null ? solid : Blocks.DIRT;
+                    Block block = y < top ? below : y == top ? surface : Blocks.AIR;
                     if (y == top + 1 && plant && surface == Blocks.GRASS_BLOCK) block = Blocks.SHORT_GRASS;
                     level.setBlock(pos, block.defaultBlockState(), flags);
                 }
@@ -257,6 +264,10 @@ public final class Capture {
                     if (state.is(Blocks.DIRT_PATH)) id = "path";
                     if (state.is(Blocks.DIRT)) id = "dirt";
                     if (state.is(Blocks.SAND)) id = "sand";
+                    if (state.is(Blocks.STONE)) id = "stone";
+                    if (state.is(Blocks.DEEPSLATE)) id = "deepslate";
+                    if (state.is(Blocks.BEDROCK)) id = "bedrock";
+                    if (state.is(Blocks.NETHERRACK)) id = "netherrack";
                     BlockState above = mc.level.getBlockState(pos.above());
                     if (id == null || above.isSolidRender(mc.level, pos.above())) continue;
                     BakedModel model = mc.getBlockRenderer().getBlockModel(state);

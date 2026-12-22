@@ -64,7 +64,25 @@ def mixed(rng):
     return jobs
 
 
-SETS = {"smoke": smoke, "dev": mixed, "test": mixed}
+def underground(rng):
+    """Scenes made of one rotating block each, at heights where that block is found."""
+    heights = {"stone": (-30, 130), "deepslate": (-59, 0), "bedrock": (-60, -60),
+               "netherrack": (30, 110)}
+    jobs = []
+    for surface, (low, high) in heights.items():
+        for n in range(6):
+            jobs.append(job(rng, f"{surface}-{n}", surface=surface, y=rng.randint(low, high),
+                            width=1920, height=1017))
+        for n in range(6):
+            jobs.append(job(rng, f"{surface}player-{n}", surface=surface,
+                            y=rng.randint(low, high), camHeight=rng.choice([1.62, 1.62, 1.27]),
+                            pitch=round(rng.uniform(25, 50), 2), fov=rng.choice([70, 90, 110]),
+                            terrace=True, width=1920, height=1017))
+    return jobs
+
+
+SETS = {"smoke": smoke, "dev": mixed, "test": mixed, "blocks": underground,
+        "blockstest": underground}
 
 
 def main():
