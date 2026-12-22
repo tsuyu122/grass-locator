@@ -10,8 +10,16 @@ dependencies {
     modImplementation 'net.fabricmc:fabric-loader:0.20.1'
 }
 
+// 1.14.4 and 1.15.2 have their own, smaller source in src/legacy (they also run on Java 21).
+def legacy = mc.startsWith('1.14') || mc.startsWith('1.15')
+
 java {
     toolchain.languageVersion = JavaLanguageVersion.of(21)
+}
+
+if (legacy) {
+    sourceSets.main.java.srcDirs = ['src/legacy/java']
+    tasks.withType(JavaCompile).configureEach { options.release = 8 }
 }
 
 loom {

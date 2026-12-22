@@ -82,7 +82,7 @@ def underground(rng):
 
 
 def versions(rng):
-    """A shorter set for checking another game version (tools\capture.ps1 v1201 -Mc 1.20.1)."""
+    """A shorter set for checking another game version (tools/capture.ps1 v1201 -Mc 1.20.1)."""
     return [j for j in mixed(rng) if j["name"].startswith(("player", "clean", "1080p"))]
 
 
@@ -94,7 +94,7 @@ def modern(rng):
 
 SETS = {"smoke": smoke, "dev": mixed, "test": mixed, "blocks": underground,
         "blockstest": underground, "v1201": versions,
-        "v1212": modern, "v1214": modern}
+        "v1212": modern, "v1214": modern, "v1144": versions, "v1152": versions}
 
 
 def main():
