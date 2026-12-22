@@ -1,0 +1,37 @@
+{
+ "test": {
+  "correct": 69,
+  "refused": 2,
+  "approximate": 0,
+  "wrong": 0,
+  "total": 71
+ },
+ "blocks": {
+  "correct": 46,
+  "refused": 2,
+  "approximate": 0,
+  "wrong": 0,
+  "total": 48
+ },
+ "v1201": {
+  "correct": 24,
+  "refused": 0,
+  "approximate": 0,
+  "wrong": 0,
+  "total": 24
+ },
+ "v1212": {
+  "correct": 28,
+  "refused": 0,
+  "approximate": 0,
+  "wrong": 0,
+  "total": 28
+ },
+ "v1214": {
+  "correct": 28,
+  "refused": 0,
+  "approximate": 0,
+  "wrong": 0,
+  "total": 28
+ }
+}
