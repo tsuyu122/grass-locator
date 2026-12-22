@@ -31,11 +31,13 @@ class Surface:
     drop: float = 0.0             # how far below the block grid the top face sits
     orientations: tuple = TURNED  # appearance k -> orientation code
     lut: tuple = EVERY_FOURTH     # game number 0..15 -> appearance k
+    since: tuple = (1, 13)        # first version that turns it
 
 
 SURFACES = {
     "grass": Surface(("grass_block_top",)),
-    "path": Surface(("dirt_path_top", "grass_path_top"), drop=1 / 16),  # renamed in 1.17
+    # renamed in 1.17; before 1.14 the game did not turn it
+    "path": Surface(("dirt_path_top", "grass_path_top"), drop=1 / 16, since=(1, 14)),
     "dirt": Surface(("dirt",)),
     "sand": Surface(("sand",)),
     "stone": Surface(("stone",), orientations=MIRRORED),
@@ -102,8 +104,10 @@ def top(surface="grass", version="1.21.1"):
 
 
 def present(group, version="1.21.1"):
-    """The surfaces of a group that exist in this version."""
-    return [name for name in GROUPS[group] if top(name, version) is not None]
+    """The surfaces of a group that exist, and are turned by position, in this version."""
+    key = version_key(version)
+    return [name for name in GROUPS[group]
+            if (not key or key >= SURFACES[name].since) and top(name, version) is not None]
 
 
 def oriented(texture, code):
