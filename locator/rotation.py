@@ -7,8 +7,8 @@ three in agreement. Algorithm reference: CoordsFinder (MIT), https://github.com/
 MASK64 = (1 << 64) - 1
 
 
-def rotation(x, y, z):
-    """Number of 90 degree turns (0..3) of the top face of the block at x, y, z."""
+def variant(x, y, z):
+    """The number the game picks a model variant with, modulo 16."""
     low = (x * 3129871) & 0xFFFFFFFF
     low = low - (1 << 32) if low >= 1 << 31 else low  # Java int overflow
     value = ((low ^ (z * 116129781) ^ y) & MASK64)
@@ -18,4 +18,9 @@ def rotation(x, y, z):
     state = ((seed ^ 0x5DEECE66D) * 0xBB20B4600A69 + 0x40942DE6BA) & MASK64
     number = (state >> 16) & 0xFFFFFFFF
     number = number - (1 << 32) if number >= 1 << 31 else number
-    return abs(number) % 4
+    return abs(number) % 16
+
+
+def rotation(x, y, z):
+    """Which of 4 variants the block at x, y, z uses (for most blocks: 90 degree turns)."""
+    return variant(x, y, z) % 4
