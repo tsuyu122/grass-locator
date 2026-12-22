@@ -1,0 +1,24 @@
+name: tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: pip install -r requirements.txt
+      # The runners have no GPU: the Python tests exercise the Rust CPU search.
+      - run: cargo test --release --manifest-path core/Cargo.toml
+      - run: cargo build --release --manifest-path core/Cargo.toml
+      - run: python -m unittest discover -v tests
