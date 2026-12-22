@@ -26,7 +26,7 @@ import net.minecraft.client.renderer.texture.TextureAtlasSprite;
 import net.minecraft.client.resources.model.BakedModel;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
-import net.minecraft.core.RegistryAccess;
+import net.minecraft.core.Holder;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.resources.ResourceLocation;
@@ -34,6 +34,7 @@ import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.util.RandomSource;
+import net.minecraft.world.flag.FeatureFlagSet;
 import net.minecraft.world.Difficulty;
 import net.minecraft.world.level.GameRules;
 import net.minecraft.world.level.GameType;
@@ -44,6 +45,7 @@ import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.levelgen.WorldDimensions;
 import net.minecraft.world.level.levelgen.WorldOptions;
+import net.minecraft.world.level.levelgen.presets.WorldPreset;
 import net.minecraft.world.level.levelgen.presets.WorldPresets;
 
 /**
@@ -165,11 +167,16 @@ public final class Capture {
 
     private static void createWorld(Minecraft mc) {
         LevelSettings settings = new LevelSettings("grasscapture", GameType.SPECTATOR, false,
-                Difficulty.PEACEFUL, true, new GameRules(), WorldDataConfiguration.DEFAULT);
+                Difficulty.PEACEFUL, true, gameRules(), WorldDataConfiguration.DEFAULT);
         String name = "grasscapture-" + System.currentTimeMillis();
-        Function<RegistryAccess, WorldDimensions> flat = access -> access
-                .registryOrThrow(Registries.WORLD_PRESET)
-                .getHolderOrThrow(WorldPresets.FLAT).value().createWorldDimensions();
+        // the argument is a RegistryAccess, or since 1.21.2 a plain registry lookup
+        Function<Object, WorldDimensions> flat = access -> {
+            Object presets = invoke(access, new String[] { "lookupOrThrow", "registryOrThrow" },
+                    Registries.WORLD_PRESET);
+            Object holder = invoke(presets, new String[] { "getHolderOrThrow", "getOrThrow" },
+                    WorldPresets.FLAT);
+            return ((WorldPreset) ((Holder<?>) holder).value()).createWorldDimensions();
+        };
         WorldOptions options = new WorldOptions(1L, false, false);
         Object flows = mc.createWorldOpenFlows();
         for (Method method : flows.getClass().getMethods()) {
@@ -215,7 +222,59 @@ public final class Capture {
     }
 
     private static Block block(String name) {
-        return BuiltInRegistries.BLOCK.get(ResourceLocation.tryParse("minecraft:" + name));
+        // getValue since 1.21.2, get before
+        return (Block) invoke(BuiltInRegistries.BLOCK, new String[] { "getValue", "get" },
+                ResourceLocation.tryParse("minecraft:" + name));
+    }
+
+    private static GameRules gameRules() {
+        try {
+            try {
+                return GameRules.class.getConstructor().newInstance();
+            } catch (NoSuchMethodException e) {  // 1.21.2 on
+                return GameRules.class.getConstructor(FeatureFlagSet.class)
+                        .newInstance(WorldDataConfiguration.DEFAULT.enabledFeatures());
+            }
+        } catch (ReflectiveOperationException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    private static boolean hidesBelow(Minecraft mc, BlockState above, BlockPos pos) {
+        for (Method method : above.getClass().getMethods()) {
+            if (method.getName().equals("isSolidRender")) {
+                Object[] args = { mc.level, pos };  // no arguments since 1.21.2
+                try {
+                    return (boolean) method.invoke(above,
+                            Arrays.copyOf(args, method.getParameterCount()));
+                } catch (ReflectiveOperationException e) {
+                    throw new IllegalStateException(e);
+                }
+            }
+        }
+        throw new IllegalStateException("isSolidRender not found");
+    }
+
+    /** Calls the first of these methods that exists and accepts the arguments. */
+    private static Object invoke(Object target, String[] names, Object... args) {
+        for (String name : names) {
+            for (Method method : target.getClass().getMethods()) {
+                if (!method.getName().equals(name) || method.getParameterCount() != args.length) {
+                    continue;
+                }
+                Class<?>[] types = method.getParameterTypes();
+                boolean fits = true;
+                for (int i = 0; i < args.length; i++) fits &= types[i].isInstance(args[i]);
+                if (!fits) continue;
+                try {
+                    method.setAccessible(true);
+                    return method.invoke(target, args);
+                } catch (ReflectiveOperationException e) {
+                    throw new IllegalStateException(e);
+                }
+            }
+        }
+        throw new IllegalStateException("no method " + String.join("/", names));
     }
 
     private static void setUp(Minecraft mc, Job job) {
@@ -236,7 +295,8 @@ public final class Capture {
             ServerPlayer player = server.getPlayerList().getPlayers().get(0);
             player.setGameMode(GameType.SPECTATOR);
             double feet = job.y + 1 + job.camHeight - player.getEyeHeight();
-            player.teleportTo(level, job.x + job.camX, feet, job.z + job.camZ, job.yaw, job.pitch);
+            player.connection.teleport(job.x + job.camX, feet, job.z + job.camZ, job.yaw,
+                    job.pitch);
         }).join();
     }
 
@@ -323,7 +383,7 @@ public final class Capture {
                     if (state.is(Blocks.BEDROCK)) id = "bedrock";
                     if (state.is(Blocks.NETHERRACK)) id = "netherrack";
                     BlockState above = mc.level.getBlockState(pos.above());
-                    if (id == null || above.isSolidRender(mc.level, pos.above())) continue;
+                    if (id == null || hidesBelow(mc, above, pos.above())) continue;
                     BakedModel model = mc.getBlockRenderer().getBlockModel(state);
                     // Full cubes list the top under Direction.UP, lower ones (paths) under null.
                     for (Direction side : new Direction[] { Direction.UP, null }) {

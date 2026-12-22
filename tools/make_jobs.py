@@ -86,8 +86,15 @@ def versions(rng):
     return [j for j in mixed(rng) if j["name"].startswith(("player", "clean", "1080p"))]
 
 
+def modern(rng):
+    """Every supported block, for a version with another way of picking variants."""
+    jobs = [j for j in versions(rng) if j["name"].startswith(("player", "clean"))]
+    return jobs + [j for j in underground(rng) if j["name"].endswith(("player-0", "player-1"))]
+
+
 SETS = {"smoke": smoke, "dev": mixed, "test": mixed, "blocks": underground,
-        "blockstest": underground, "v1201": versions}
+        "blockstest": underground, "v1201": versions,
+        "v1212": modern, "v1214": modern}
 
 
 def main():
