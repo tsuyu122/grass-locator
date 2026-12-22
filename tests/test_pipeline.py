@@ -2,6 +2,7 @@
 
     python -m unittest discover tests
 """
+import os
 import sys
 import unittest
 from pathlib import Path
@@ -67,6 +68,14 @@ class RotationTest(unittest.TestCase):
     def test_matches_the_game(self):
         for x, y, z, turns in FROM_THE_GAME:
             self.assertEqual(rotation(x, y, z), turns, (x, y, z))
+
+
+@unittest.skipUnless(os.environ.get("GRASS_OPENCL_ANY"), "set by the OpenCL job in CI")
+class OpenCLTest(unittest.TestCase):
+    def test_kernels_build(self):
+        for modern in (False, True):
+            device = gpu._device(modern)[0]  # raises with the compiler's message
+        print(f"\nOpenCL device: {device.name} on {device.platform.name}", file=sys.stderr)
 
 
 class VersionTest(unittest.TestCase):

@@ -1,4 +1,5 @@
 """OpenCL search, spiralling out from the origin in rings, with early stop."""
+import os
 import time
 from functools import lru_cache
 from pathlib import Path
@@ -13,10 +14,13 @@ FILTER_MINIMUM = 12   # with fewer blocks on one level the exact pass is used in
 
 @lru_cache(maxsize=1)
 def _context():
-    devices = [d for p in cl.get_platforms() for d in p.get_devices(cl.device_type.GPU)]
+    devices = [d for p in cl.get_platforms() for d in p.get_devices()]
+    # GRASS_OPENCL_ANY=1 also accepts OpenCL on a CPU, which is how CI runs the kernels
+    if not os.environ.get("GRASS_OPENCL_ANY"):
+        devices = [d for d in devices if d.type & cl.device_type.GPU]
     if not devices:
         raise RuntimeError("no OpenCL GPU")
-    device = max(devices, key=lambda d: d.max_compute_units)
+    device = max(devices, key=lambda d: (bool(d.type & cl.device_type.GPU), d.max_compute_units))
     context = cl.Context([device])
     return device, context, cl.CommandQueue(context)
 

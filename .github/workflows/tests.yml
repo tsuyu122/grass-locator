@@ -22,3 +22,22 @@ jobs:
       - run: cargo test --release --manifest-path core/Cargo.toml
       - run: cargo build --release --manifest-path core/Cargo.toml
       - run: python -m unittest discover -v tests
+
+  opencl:
+    # The same search kernels on other OpenCL implementations than the one used in development.
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.11"
+      - if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y pocl-opencl-icd ocl-icd-libopencl1
+      - run: pip install -r requirements.txt
+      - run: python -m unittest discover -v tests
+        env:
+          GRASS_OPENCL_ANY: "1"
