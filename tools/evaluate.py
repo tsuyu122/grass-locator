@@ -1,14 +1,18 @@
 """Run the whole pipeline on a folder of screenshots with ground truth.
 
-    python tools/evaluate.py data/test [--jpeg 85] [--workers 4] [--only player]
+    python tools/evaluate.py data/test [--window 5000] [--jpeg 85] [--workers 4] [--only player]
 
 Calibration and reading run in parallel on the CPU; each search then covers the full default
 area (+-100 000 blocks) on the GPU, exactly as locate.py does.
+
+--window N is much faster: it only searches +-N blocks around a point drawn at random near the
+true position. The bar for calling a position unique stays that of the full area.
 """
 import argparse
 import contextlib
 import io
 import json
+import random
 import sys
 import time
 from collections import defaultdict
@@ -59,7 +63,7 @@ def read_one(task):
     return reading, time.time() - start
 
 
-def locate_one(path, reading):
+def locate_one(path, reading, window=None):
     data = truth.load(path)
     result = {"name": Path(path).stem, "outcome": "refused", "blocks": 0, "right": 0}
     if isinstance(reading, str):
@@ -76,7 +80,13 @@ def locate_one(path, reading):
         return dict(result, why="too few blocks for a unique answer")
     start = time.time()
     with contextlib.redirect_stdout(io.StringIO()):
-        hits = cli.search_gpu(reading, list(cli.RINGS), bands, space)
+        rings, center = list(cli.RINGS), (0, 0)
+        if window:
+            offset = random.Random(Path(path).stem)
+            rings = [window]
+            center = tuple(int(data["camera"][axis]) + offset.randint(-window // 2, window // 2)
+                           for axis in (0, 2))
+        hits = cli.search_gpu(reading, rings, bands, space, center)
     result["search_seconds"] = time.time() - start
     if not pipeline.confident(reading, hits, space):
         return dict(result, why="no confident position")
@@ -91,6 +101,7 @@ def locate_one(path, reading):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("folder")
+    parser.add_argument("--window", type=int, help="search only +-N blocks around the answer")
     parser.add_argument("--jpeg", type=int, help="recompress each picture as JPEG first")
     parser.add_argument("--workers", type=int, default=4)
     parser.add_argument("--only", default="", help="only pictures whose name starts with this")
@@ -98,11 +109,12 @@ def main():
 
     paths = sorted(str(p) for p in Path(args.folder).glob("*.json") if p.stem.startswith(args.only))
     suffix = (f"-jpeg{args.jpeg}" if args.jpeg else "") + (f"-{args.only}" if args.only else "")
+    suffix += f"-window" if args.window else ""
     output = ROOT / "data" / f"result-{Path(args.folder).name}{suffix}.json"
     results = []
     with ProcessPoolExecutor(args.workers) as pool:
         for path, (reading, seconds) in zip(paths, pool.map(read_one, [(p, args.jpeg) for p in paths])):
-            r = dict(locate_one(path, reading), read_seconds=seconds)
+            r = dict(locate_one(path, reading, args.window), read_seconds=seconds)
             results.append(r)
             output.write_text(json.dumps(results))
             print(f"{r['name']:20} {r['outcome']:8} blocks {r['blocks']:3} right {r['right']:3}  "

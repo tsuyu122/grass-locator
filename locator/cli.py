@@ -39,7 +39,7 @@ def height_bands(group, version, surfaces=()):
     return bands
 
 
-def search_gpu(reading, rings, bands, space):
+def search_gpu(reading, rings, bands, space, center=(0, 0)):
     """Exact pass first (fastest), then passes that tolerate more reading mistakes."""
     def stop(hit):
         return pipeline.expected_false(reading, hit["penalty"], space) < 1e-3
@@ -58,6 +58,7 @@ def search_gpu(reading, rings, bands, space):
         hits, under, tested, seconds = gpu.search(reading.offsets, reading.penalties, radii, bands,
                                                   stop=stop, progress=progress, **settings,
                                                   luts=reading.luts, modern=reading.modern,
+                                                  center=center,
                                                   enough=lambda found: pipeline.confident(
                                                       reading, found, space))
         say(f"   {tested / 1e9:.1f} billion positions in {seconds:.1f} s, {under} candidates")
