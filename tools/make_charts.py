@@ -82,7 +82,7 @@ def results_chart(results):
     bare(ax, keep=())
     used = [k for k in kinds if any(row[k[0]] for _, row in rows) or k[0] == "wrong"]
     ax.legend([plt.Rectangle((0, 0), 1, 1, color=c) for _, _, c in used], [t for _, t, _ in used],
-              loc="upper left", bbox_to_anchor=(0, 1.2), ncol=len(used), frameon=False,
+              loc="lower left", bbox_to_anchor=(0, 1.0), ncol=len(used), frameon=False,
               fontsize=10, handlelength=1, borderaxespad=0)
     fig.tight_layout()
     fig.savefig(DOCS / "results.png")
