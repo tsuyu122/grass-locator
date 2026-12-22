@@ -6,3 +6,5 @@ capture-mod/run/
 target/
 data/
 assets/
+build/
+*.egg-info/

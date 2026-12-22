@@ -61,6 +61,25 @@ def minecraft_dir():
     return mac if mac.exists() else Path.home() / ".minecraft"
 
 
+def version_key(version):
+    """(1, 21, 1) for "1.21.1"; () for snapshots, mod loaders and other names."""
+    parts = version.split(".")
+    return tuple(int(p) for p in parts) if all(p.isdigit() for p in parts) else ()
+
+
+def default_version():
+    """1.21.1 if installed, else the newest supported version that is."""
+    folder = minecraft_dir() / "versions"
+    installed = [p.name for p in folder.glob("*") if (p / f"{p.name}.jar").exists()]
+    supported = [v for v in installed if (1, 13) <= version_key(v) <= (1, 21, 1)]
+    if "1.21.1" in supported:
+        return "1.21.1"
+    if not supported:
+        raise FileNotFoundError(
+            f"no Minecraft 1.13 to 1.21.1 found in {folder}. Run one once, or set MINECRAFT_DIR.")
+    return max(supported, key=version_key)
+
+
 def jar_path(version):
     jar = minecraft_dir() / "versions" / version / f"{version}.jar"
     if not jar.exists():

@@ -1,4 +1,5 @@
 """Picture -> block observations -> world search."""
+import os
 import subprocess
 import tempfile
 from dataclasses import dataclass
@@ -9,9 +10,11 @@ import numpy as np
 
 from . import calibrate, read, textures
 from .camera import Camera
+from .rotation import variant
 
 ROOT = Path(__file__).resolve().parent.parent
-CORE = ROOT / "core" / "target" / "release" / "grass-core.exe"
+# the CPU search: built inside a clone, or pointed to by GRASS_CORE for an installed package
+CORE = Path(os.environ.get("GRASS_CORE") or ROOT / "core" / "target" / "release" / "grass-core.exe")
 if not CORE.exists():
     CORE = CORE.with_suffix("")
 
@@ -154,6 +157,9 @@ def read_image(bgr, version="1.21.1", params=None, corners=None, log=lambda *_: 
 
 def search_cpu(reading, x, y, z, core=CORE, top=3):
     """CPU search over inclusive ranges. Returns (hits, how many positions were under the limit)."""
+    if not Path(core).exists():
+        raise SystemExit("FAILED: no OpenCL GPU and no CPU search built. From a clone of the "
+                         "repository run: cargo build --release --manifest-path core/Cargo.toml")
     lines = [f"{dx} {dy} {dz} {lut} " + " ".join(map(str, p.ravel()))
              for (dx, dz, dy), lut, p in zip(reading.offsets, reading.luts, reading.penalties)]
     limit = int(0.35 * reading.penalties.mean(axis=2).min(axis=1).sum())
@@ -213,6 +219,21 @@ def rotate(x, z, turns):
     for _ in range(turns % 4):
         x, z = -z, x
     return x, z
+
+
+def agreement(reading, hit):
+    """Share of the read blocks that look exactly as they should at this position.
+
+    A slightly wrong camera can still lead the search to the right neighbourhood while many
+    blocks disagree; this tells such an answer apart from an exact one.
+    """
+    agree = 0
+    for (dx, dz, level), penalties, surface in zip(reading.offsets, reading.penalties,
+                                                   reading.surfaces):
+        wx, wz = rotate(int(dx), int(dz), hit["turns"])
+        number = variant(hit["x"] + wx, hit["y"] + int(level), hit["z"] + wz)
+        agree += penalties[hit["turns"], textures.SURFACES[surface].lut[number]] == 0
+    return float(agree / max(len(reading.offsets), 1))
 
 
 def camera_in_world(reading, hit):

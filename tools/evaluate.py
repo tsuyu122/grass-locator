@@ -21,8 +21,7 @@ import numpy as np
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
-import locate  # noqa: E402
-from locator import pipeline, textures, truth  # noqa: E402
+from locator import cli, pipeline, textures, truth  # noqa: E402
 
 
 def block_accuracy(reading, data):
@@ -71,18 +70,21 @@ def locate_one(path, reading):
     result["right"], _ = block_accuracy(reading, data)
     group = next(g for g, names in textures.GROUPS.items() if reading.surfaces[:1] == [] or
                  reading.surfaces[0] in names)
-    bands = locate.height_bands(group, data["version"])
+    bands = cli.height_bands(group, data["version"], reading.surfaces)
     space = pipeline.candidates(100_000, sum(b - a + 1 for a, b in bands))
     if pipeline.expected_false(reading, 0, space) > 0.01:
         return dict(result, why="too few blocks for a unique answer")
     start = time.time()
     with contextlib.redirect_stdout(io.StringIO()):
-        hits = locate.search_gpu(reading, list(locate.RINGS), bands, space)
+        hits = cli.search_gpu(reading, list(cli.RINGS), bands, space)
     result["search_seconds"] = time.time() - start
     if not pipeline.confident(reading, hits, space):
         return dict(result, why="no confident position")
     position, _, _ = pipeline.camera_in_world(reading, hits[0])
     error = float(np.max(np.abs(np.subtract(position, data["camera"]))))
+    result["agreement"] = pipeline.agreement(reading, hits[0])
+    if result["agreement"] < cli.AGREEMENT:
+        return dict(result, outcome="approx", error=error)
     return dict(result, outcome="correct" if error < 0.6 else "WRONG", error=error)
 
 
@@ -110,10 +112,10 @@ def main():
     groups = defaultdict(list)
     for r in results:
         groups[r["name"].rsplit("-", 1)[0]].append(r)
-    print("\ncondition           correct  refused  WRONG")
+    print("\ncondition           correct  refused  approx  WRONG")
     for name, rows in list(groups.items()) + [("TOTAL", results)]:
-        counts = [sum(r["outcome"] == o for r in rows) for o in ("correct", "refused", "WRONG")]
-        print(f"{name:19} {counts[0]:4}/{len(rows):<3} {counts[1]:6} {counts[2]:6}")
+        counts = [sum(r["outcome"] == o for r in rows) for o in ("correct", "refused", "approx", "WRONG")]
+        print(f"{name:19} {counts[0]:4}/{len(rows):<3} {counts[1]:6} {counts[2]:7} {counts[3]:6}")
 
 
 if __name__ == "__main__":
