@@ -18,10 +18,19 @@ No world seed, no F3, no manual labelling.
 
 ## Why it works
 
-Grass, dirt path, dirt and sand have their top texture turned by 0, 90, 180 or 270 degrees. The
-turn is a pure function of the block's `x, y, z`: it is the same in every world and every seed.
+The game draws some blocks in one of four ways, chosen by a pure function of the block's
+`x, y, z`. It is the same in every world and every seed, and for blocks a player placed too.
 Each block you can read gives 2 bits, so a few dozen of them single out one position among
 trillions.
+
+| `--blocks` | Blocks read | What varies on the top face |
+|---|---|---|
+| `ground` | grass, dirt path, dirt, sand | quarter turns |
+| `stone` | stone, deepslate, bedrock | mirrored or not, half turn or not |
+| `netherrack` | netherrack | quarter turns (16 model variants) |
+
+The group is guessed from the colours. Netherrack coordinates are Nether coordinates. Deepslate
+placed sideways by a player shows another face and is not recognised.
 
 1. **Calibrate**: find pitch, yaw, FOV and eye height from the texel grid of the ground.
 2. **Read**: un-project every block top and compare it with the four rotations, on several heights.
@@ -52,8 +61,9 @@ python locate.py screenshot.png --cpu --radius 5000 --y 62 80
 | Option | Meaning |
 |---|---|
 | `--version 1.20.1` | which installed jar to take textures from (default 1.21.1) |
+| `--blocks stone` | `ground`, `stone` or `netherrack` (default: guessed) |
 | `--radius 30000` | search `\|x\|, \|z\| <= radius` (default 100 000) |
-| `--y 60 90` | height of the ground block, if you know it (default 30 to 140) |
+| `--y 60 90` | height of the ground block, if you know it |
 | `--corners x,y x,y x,y x,y` | manual calibration: the image corners of one grass block, e.g. the black outline of the block under the crosshair |
 | `--verbose` | show each calibration attempt |
 
@@ -79,8 +89,8 @@ the horizon: there is no readable texel grid.
 
 ## Measured results
 
-Every block the game drew in the captured data matches the algorithm: 132,522 top faces of grass,
-dirt, sand and dirt path on 1.21.1, with no mismatch. An end-to-end accuracy table for the current
+Every block the game drew in the captured data matches the algorithm: 247,770 top faces of the eight
+blocks on 1.21.1, with no mismatch. An end-to-end accuracy table for the current
 code is still being measured.
 
 On an RX 6750 XT a GPU search tests 200 to 400 billion positions per second.
