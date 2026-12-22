@@ -13,7 +13,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from locator import gpu, pipeline, textures  # noqa: E402
 from locator.camera import Camera  # noqa: E402
-from locator.rotation import rotation  # noqa: E402
+from locator.rotation import rotation, variant  # noqa: E402
 
 # (x, y, z, turns) as drawn by Minecraft 1.21.1, recorded with the capture mod.
 FROM_THE_GAME = [
@@ -29,16 +29,15 @@ CAMERA = np.array([48.0, 25.0, 70.0, 2.6, 0.3, 0.6])
 FAKE_TEXTURE = np.random.default_rng(7).integers(60, 200, (16, 16)).astype(np.float32)
 
 
-def fake_rotations(surface="grass", version="1.21.1"):
-    # Other surfaces get unrelated noise, so they never match the rendered grass.
+def fake_top(surface="grass", version="1.21.1"):
+    # Every other surface gets unrelated noise, so it never matches the rendered ground.
     seed = list(textures.SURFACES).index(surface)
-    base = FAKE_TEXTURE if not seed else np.random.default_rng(seed).integers(
+    return FAKE_TEXTURE if not seed else np.random.default_rng(seed).integers(
         60, 200, (16, 16)).astype(np.float32)
-    return np.stack([np.rot90(base, -turns) for turns in range(4)])
 
 
-def render(width=960, height=540):
-    """Ray-cast a flat grass ground whose rotations follow the game's algorithm."""
+def render(surface="grass", colour_of=(0.3, 1.0, 0.5), width=960, height=540):
+    """Ray-cast a flat ground of one block following the game's algorithm."""
     camera = Camera.from_params(CAMERA, width, height)
     right, up, forward = camera.basis()
     u, v = np.meshgrid(np.arange(width), np.arange(height))
@@ -50,14 +49,15 @@ def render(width=960, height=540):
     x = np.where(visible, ground[..., 0], 0.0)
     z = np.where(visible, ground[..., 2], 0.0)
     cell_x, cell_z = np.floor(x).astype(int), np.floor(z).astype(int)
-    turns = {cell: rotation(ORIGIN[0] + cell[0], ORIGIN[1], ORIGIN[2] + cell[1])
+    spec = textures.SURFACES[surface]
+    shown = {cell: spec.lut[variant(ORIGIN[0] + cell[0], ORIGIN[1], ORIGIN[2] + cell[1])]
              for cell in set(zip(cell_x.ravel().tolist(), cell_z.ravel().tolist()))}
-    turn = np.vectorize(lambda a, b: turns[(a, b)])(cell_x, cell_z)
-    templates = fake_rotations()
-    colour = templates[turn, ((z - cell_z) * 16).astype(int), ((x - cell_x) * 16).astype(int)]
+    k = np.vectorize(lambda a, b: shown[(a, b)])(cell_x, cell_z)
+    pictures = np.stack([textures.oriented(fake_top(surface), code) for code in spec.orientations])
+    colour = pictures[k, ((z - cell_z) * 16).astype(int), ((x - cell_x) * 16).astype(int)]
     gray = np.where(visible, colour, 230).astype(np.uint8)
-    # a green picture, so that the grass mask accepts it
-    return cv2.merge([(gray * 0.3).astype(np.uint8), gray, (gray * 0.5).astype(np.uint8)])
+    # tinted so that the colour masks accept it (green grass, grey stone, red netherrack)
+    return cv2.merge([(gray * share).astype(np.uint8) for share in colour_of])
 
 
 class RotationTest(unittest.TestCase):
@@ -69,13 +69,25 @@ class RotationTest(unittest.TestCase):
 class PipelineTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.original = textures.rotations
-        textures.rotations = fake_rotations
+        cls.original = textures.top
+        textures.top = fake_top
         cls.picture = render()
 
     @classmethod
     def tearDownClass(cls):
-        textures.rotations = cls.original
+        textures.top = cls.original
+
+    def check_search(self, reading):
+        x, y, z = ORIGIN
+        if pipeline.CORE.exists():
+            hits, _ = pipeline.search_cpu(reading, (x - 40, x + 40), (y - 3, y + 3),
+                                          (z - 40, z + 40))
+            self.check_position(reading, hits[0])
+        if gpu.available():
+            hits, *_ = gpu.search(reading.offsets, reading.penalties, [2000], [(62, 90)], exact=12,
+                                  slack=20, rate=0.2, luts=reading.luts)
+            self.check_position(reading, hits[0])
+        self.assertTrue(pipeline.CORE.exists() or gpu.available(), "no search backend")
 
     def check_position(self, reading, hit):
         position, _, _ = pipeline.camera_in_world(reading, hit)
@@ -87,16 +99,17 @@ class PipelineTest(unittest.TestCase):
         self.assertGreater(reading.quality, 0.9)
         self.assertAlmostEqual(reading.params[2], CAMERA[2], delta=1.0)
         self.assertGreater(len(reading.offsets), 24)
-        x, y, z = ORIGIN
-        if pipeline.CORE.exists():
-            hits, _ = pipeline.search_cpu(reading, (x - 40, x + 40), (y - 3, y + 3),
-                                          (z - 40, z + 40))
-            self.check_position(reading, hits[0])
-        if gpu.available():
-            hits, *_ = gpu.search(reading.offsets, reading.penalties, [2000], [(62, 90)], exact=12,
-                                  slack=20, rate=0.2)
-            self.check_position(reading, hits[0])
-        self.assertTrue(pipeline.CORE.exists() or gpu.available(), "no search backend")
+        self.check_search(reading)
+
+    def test_mirrored_blocks(self):
+        reading = pipeline.read_image(render("stone", (0.95, 0.97, 1.0)))
+        self.assertEqual(set(reading.surfaces), {"stone"})
+        self.check_search(reading)
+
+    def test_netherrack(self):
+        reading = pipeline.read_image(render("netherrack", (0.35, 0.35, 1.0)))
+        self.assertEqual(set(reading.surfaces), {"netherrack"})
+        self.check_search(reading)
 
     def test_manual_corners(self):
         camera = Camera.from_params(CAMERA, self.picture.shape[1], self.picture.shape[0])

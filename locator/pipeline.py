@@ -17,19 +17,22 @@ if not CORE.exists():
 
 PENALTY_SCALE = 20     # penalty points per unit of correlation
 MIN_CORRELATION = 0.3  # below this the block is covered, is something else or is unreadable
-MIN_MARGIN = 0.2       # lead of the best rotation over the second best
+MIN_MARGIN = 0.2       # lead of the best appearance over the second best
 MAX_BLOCKS = 64
 LEVELS = (-2, -1, 0, 1, 2)  # block heights read, relative to the calibration plane
-
 
 @dataclass
 class Reading:
     params: np.ndarray      # camera: pitch, yaw, fov, eye height, x, z (reader frame)
     quality: float          # block match of the calibration
     offsets: np.ndarray     # (n, 3): x, z, level relative to the reference block, best first
-    penalties: np.ndarray   # (n, 4)
+    penalties: np.ndarray   # (n, 4, 4): block, turns from reader frame to world, appearance
     surfaces: list          # surface name of each observation
     reference: np.ndarray   # block column under the camera; the search returns its position
+
+    @property
+    def luts(self):
+        return np.array([textures.packed_lut(s) for s in self.surfaces], np.uint32)
 
 
 def grass_mask(bgr):
@@ -37,6 +40,27 @@ def grass_mask(bgr):
     hsv = cv2.cvtColor(bgr, cv2.COLOR_BGR2HSV)
     mask = ((hsv[..., 0] >= 18) & (hsv[..., 0] <= 95) & (hsv[..., 1] >= 40) & (hsv[..., 2] >= 20))
     return cv2.erode(mask.astype(np.uint8), np.ones((3, 3), np.uint8)).astype(bool)
+
+
+def block_mask(bgr, group):
+    """Pixels whose colour could belong to a block of the group."""
+    if group == "ground":
+        return grass_mask(bgr)
+    hsv = cv2.cvtColor(bgr, cv2.COLOR_BGR2HSV)
+    if group == "netherrack":
+        mask = ((hsv[..., 0] <= 12) | (hsv[..., 0] >= 165)) & (hsv[..., 1] >= 60) & (hsv[..., 2] >= 8)
+    else:
+        mask = (hsv[..., 1] <= 60) & (hsv[..., 2] >= 8)
+    return cv2.erode(mask.astype(np.uint8), np.ones((3, 3), np.uint8)).astype(bool)
+
+
+def guess_group(bgr):
+    """Which group of blocks fills most of the lower half, judging by colour."""
+    lower = bgr[len(bgr) // 2:]
+    share = {group: block_mask(lower, group).mean() for group in textures.GROUPS}
+    if share["ground"] >= 0.25:
+        return "ground"
+    return max(share, key=share.get)
 
 
 def window_crop(bgr):
@@ -67,63 +91,72 @@ def window_crop(bgr):
     return top, bottom
 
 
-def observe(gray, params, version="1.21.1"):
-    """All legible block tops: list of (cell x, cell z, level, correlations, surface)."""
+def observe(gray, params, version="1.21.1", group="ground"):
+    """All legible block tops: list of (cell x, cell z, level, penalties (4, 4), surface)."""
     height, width = gray.shape
     camera = Camera.from_params(params, width, height)
     gray = read.as_float(gray)
     planes = {}  # surfaces drawn at the same height are read together
-    for surface, (_, drop) in textures.SURFACES.items():
-        planes.setdefault(drop, []).append(surface)
+    for surface in textures.present(group, version):
+        planes.setdefault(textures.SURFACES[surface].drop, []).append(surface)
     best = {}
     for drop, surfaces in planes.items():
-        templates = np.concatenate([textures.rotations(s, version) for s in surfaces])
+        pictures = [textures.appearances(s, version) for s in surfaces]
+        templates = np.concatenate([p[0] for p in pictures])
+        ends = np.cumsum([len(p[0]) for p in pictures])
         for level in LEVELS:
             plane = level - drop
             if plane >= camera.position[1] - 0.2:
                 continue
             for reader in (read.read_blocks, read.read_cut_blocks):
                 cells, corr = reader(gray, camera, plane, templates, max_distance=24)
-                for cell, rows in zip(cells, corr.reshape(len(cells), len(surfaces), 4)):
-                    for surface, row in zip(surfaces, rows):
-                        ordered = np.sort(row)
+                for cell, row in zip(cells, corr):
+                    for surface, (_, index), end in zip(surfaces, pictures, ends):
+                        part = row[end - (index.max() + 1):end]
+                        ordered = np.sort(part)
                         margin = ordered[-1] - ordered[-2]
                         if ordered[-1] < MIN_CORRELATION or margin < MIN_MARGIN:
                             continue
                         key = (int(cell[0]), int(cell[1]), level)
                         if key not in best or margin > best[key][0]:
-                            best[key] = (margin, row, surface)
+                            penalties = np.rint(PENALTY_SCALE * (ordered[-1] - part[index]))
+                            best[key] = (margin, penalties.astype(int), surface)
     ranked = sorted(best.items(), key=lambda item: -item[1][0])[:MAX_BLOCKS]
-    return [(x, z, level, row, surface) for (x, z, level), (_, row, surface) in ranked]
+    return [(x, z, level, penalties, surface) for (x, z, level), (_, penalties, surface) in ranked]
 
 
-def read_image(bgr, version="1.21.1", params=None, corners=None, log=lambda *_: None):
-    """Calibrate the camera (unless given) and read every legible block."""
+def read_image(bgr, version="1.21.1", params=None, corners=None, log=lambda *_: None,
+               group=None):
+    """Calibrate the camera (unless given) and read every legible block.
+
+    group is one of textures.GROUPS; by default it is guessed from the colours.
+    """
+    group = group or guess_group(bgr)
     gray = cv2.cvtColor(bgr, cv2.COLOR_BGR2GRAY)
+    templates = textures.calibration_templates(group, version)
     if corners is not None:
-        params, quality = calibrate.camera_from_corners(gray, corners, version)
+        params, quality = calibrate.camera_from_corners(gray, corners, templates)
     elif params is None:
-        mask = grass_mask(bgr)
+        mask = block_mask(bgr, group)
         if mask[mask.shape[0] // 2:].mean() < 0.1:
-            raise ValueError("almost no grass in the lower half of the picture")
-        params, quality = calibrate.estimate_camera(gray, version, mask, log)
+            raise ValueError(f"almost no {group} blocks in the lower half of the picture")
+        params, quality = calibrate.estimate_camera(gray, templates, mask, log)
     else:
         quality = 1.0
-    blocks = observe(gray, params, version)
+    blocks = observe(gray, params, version, group)
     reference = np.floor(params[[4, 5]]).astype(int)
     offsets = np.array([(x - reference[0], z - reference[1], level)
                         for x, z, level, _, _ in blocks], int).reshape(-1, 3)
-    corr = np.array([row for _, _, _, row, _ in blocks]).reshape(-1, 4)
-    penalties = np.rint(PENALTY_SCALE * (corr.max(axis=1, keepdims=True) - corr)).astype(int)
+    penalties = np.array([p for _, _, _, p, _ in blocks], int).reshape(-1, 4, 4)
     return Reading(np.asarray(params), quality, offsets, penalties,
                    [surface for *_, surface in blocks], reference)
 
 
 def search_cpu(reading, x, y, z, core=CORE, top=3):
     """CPU search over inclusive ranges. Returns (hits, how many positions were under the limit)."""
-    lines = [f"{dx} {dy} {dz} " + " ".join(map(str, p))
-             for (dx, dz, dy), p in zip(reading.offsets, reading.penalties)]
-    limit = int(0.35 * reading.penalties.mean(axis=1).sum())
+    lines = [f"{dx} {dy} {dz} {lut} " + " ".join(map(str, p.ravel()))
+             for (dx, dz, dy), lut, p in zip(reading.offsets, reading.luts, reading.penalties)]
+    limit = int(0.35 * reading.penalties.mean(axis=2).min(axis=1).sum())
     with tempfile.TemporaryDirectory() as folder:
         observations = Path(folder) / "obs.txt"
         observations.write_text("\n".join(lines))
@@ -141,7 +174,6 @@ def search_cpu(reading, x, y, z, core=CORE, top=3):
             count = int(parts[1])
     return hits, count
 
-
 def candidates(radius, heights):
     """Number of position + orientation combinations in a radius and a number of heights."""
     return (2 * radius + 1) ** 2 * heights * 4
@@ -152,14 +184,17 @@ DEFAULT_SPACE = candidates(100_000, 111)
 
 def chance_by_luck(reading, penalty):
     """Probability that a wrong position (random rotations) scores a penalty <= penalty."""
-    distribution = np.ones(1)
-    for row in reading.penalties:
-        step = np.zeros(int(row.max()) + 1)
-        for value in row:
-            step[value] += 0.25
-        # only the tail up to `penalty` matters, so the distribution can be truncated
-        distribution = np.convolve(distribution, step)[:penalty + 1]
-    return float(distribution.sum())
+    total = 0.0
+    for turn in range(4):
+        distribution = np.ones(1)
+        for row in reading.penalties[:, turn]:
+            step = np.zeros(int(row.max()) + 1)
+            for value in row:
+                step[value] += 0.25
+            # only the tail up to `penalty` matters, so the distribution can be truncated
+            distribution = np.convolve(distribution, step)[:penalty + 1]
+        total += float(distribution.sum())
+    return total / 4
 
 
 def expected_false(reading, penalty, space=DEFAULT_SPACE):

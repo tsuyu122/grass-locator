@@ -22,7 +22,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
 import locate  # noqa: E402
-from locator import pipeline, truth  # noqa: E402
+from locator import pipeline, textures, truth  # noqa: E402
 
 
 def block_accuracy(reading, data):
@@ -33,12 +33,15 @@ def block_accuracy(reading, data):
     tx, tz = data["camera"][0] - rx, data["camera"][2] - rz
     ground = int(round(data["camera"][1] - altitude)) - 1
     right = total = 0
-    for (dx, dz, level), penalties in zip(reading.offsets, reading.penalties):
+    for (dx, dz, level), penalties, surface in zip(reading.offsets, reading.penalties,
+                                                   reading.surfaces):
         x, z = reading.reference + (dx, dz)
         wx, wz = pipeline.rotate(x + 0.5, z + 0.5, turns)
         key = (int(np.floor(wx + tx)), ground + int(level), int(np.floor(wz + tz)))
         total += 1
-        right += data["rotations"].get(key) == (int(np.argmin(penalties)) + turns) % 4
+        k = int(np.argmin(penalties[turns]))
+        right += (data["rotations"].get(key) == textures.SURFACES[surface].orientations[k]
+                  and data["surfaces"][key] == surface)
     return right, total
 
 
@@ -48,9 +51,10 @@ def read_one(task):
     image = cv2.imread(str(Path(path).with_suffix(".png")))
     if jpeg:
         image = cv2.imdecode(cv2.imencode(".jpg", image, [cv2.IMWRITE_JPEG_QUALITY, jpeg])[1], 1)
+    data = truth.load(path)
     start = time.time()
     try:
-        reading = pipeline.read_image(image, truth.load(path)["version"])
+        reading = pipeline.read_image(image, data["version"])
     except ValueError as error:
         reading = str(error)
     return reading, time.time() - start
@@ -65,7 +69,9 @@ def locate_one(path, reading):
     result.update(blocks=len(reading.offsets), quality=reading.quality,
                   pitch_error=abs(pitch - data["pitch"]), fov_error=abs(fov - data["fov"]))
     result["right"], _ = block_accuracy(reading, data)
-    bands = list(locate.BANDS)
+    group = next(g for g, names in textures.GROUPS.items() if reading.surfaces[:1] == [] or
+                 reading.surfaces[0] in names)
+    bands = locate.height_bands(group, data["version"])
     space = pipeline.candidates(100_000, sum(b - a + 1 for a, b in bands))
     if pipeline.expected_false(reading, 0, space) > 0.01:
         return dict(result, why="too few blocks for a unique answer")
@@ -97,17 +103,17 @@ def main():
             r = dict(locate_one(path, reading), read_seconds=seconds)
             results.append(r)
             output.write_text(json.dumps(results))
-            print(f"{r['name']:12} {r['outcome']:8} blocks {r['blocks']:3} right {r['right']:3}  "
+            print(f"{r['name']:20} {r['outcome']:8} blocks {r['blocks']:3} right {r['right']:3}  "
                   f"calibrate {seconds:4.0f} s  search {r.get('search_seconds', 0):4.0f} s  "
                   f"{r.get('why', '')}", flush=True)
 
     groups = defaultdict(list)
     for r in results:
         groups[r["name"].rsplit("-", 1)[0]].append(r)
-    print("\ncondition  correct  refused  WRONG")
+    print("\ncondition           correct  refused  WRONG")
     for name, rows in list(groups.items()) + [("TOTAL", results)]:
         counts = [sum(r["outcome"] == o for r in rows) for o in ("correct", "refused", "WRONG")]
-        print(f"{name:10} {counts[0]:4}/{len(rows):<3} {counts[1]:6} {counts[2]:6}")
+        print(f"{name:19} {counts[0]:4}/{len(rows):<3} {counts[1]:6} {counts[2]:6}")
 
 
 if __name__ == "__main__":

@@ -26,7 +26,7 @@ def pattern(origin, turns, levels=False):
             wx, wz = -wz, wx
         seen = (rotation(origin[0] + wx, origin[1] + level, origin[2] + wz) - turns) % 4
         offsets.append((x, z, level))
-        penalties.append([0 if r == seen else 20 for r in range(4)])
+        penalties.append([[0 if (k - t) % 4 == seen else 20 for k in range(4)] for t in range(4)])
     return np.array(offsets), np.array(penalties)
 
 

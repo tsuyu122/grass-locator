@@ -10,10 +10,21 @@ import sys
 import cv2
 import numpy as np
 
-from locator import gpu, pipeline
+from locator import gpu, pipeline, textures
 
 RINGS = (2_000, 10_000, 30_000, 100_000)
-BANDS = ((64, 95), (32, 63), (96, 140))  # ground block height, most common first
+
+
+
+def height_bands(group, version):
+    """Ranges of the block's height, most common first. 1.18 lowered the world floor to -64."""
+    deep = tuple(int(n) for n in version.split(".")[:2]) >= (1, 18)
+    if group == "ground":
+        return [(64, 95), (32, 63), (96, 140)]
+    if group == "netherrack":
+        return [(32, 63), (64, 95), (0, 31), (96, 127)]
+    bands = [(32, 63), (64, 95), (0, 31), (96, 140)]
+    return bands + [(-32, -1), (-64, -33)] if deep else bands
 
 
 def say(message=""):
@@ -38,6 +49,7 @@ def search_gpu(reading, rings, bands, space):
         say(f"{name} search on {gpu.device_name()}...")
         hits, under, tested, seconds = gpu.search(reading.offsets, reading.penalties, radii, bands,
                                                   stop=stop, progress=progress, **settings,
+                                                  luts=reading.luts,
                                                   enough=lambda found: pipeline.confident(
                                                       reading, found, space))
         say(f"   {tested / 1e9:.1f} billion positions in {seconds:.1f} s, {under} candidates")
@@ -67,6 +79,9 @@ def main():
     parser.add_argument("--corners", nargs=4, metavar="X,Y",
                         help="skip auto calibration: the four image corners of one grass block "
                              "top, in order around it")
+    parser.add_argument("--blocks", choices=textures.GROUPS,
+                        help="what the ground is made of (default: guessed from the colours); "
+                             "netherrack coordinates are Nether coordinates")
     parser.add_argument("--cpu", action="store_true", help="search on the CPU")
     parser.add_argument("--verbose", action="store_true", help="show each calibration attempt")
     args = parser.parse_args()
@@ -85,7 +100,8 @@ def main():
             corners = [(x, y - top) for x, y in corners]
     say(f"picture {image.shape[1]}x{image.shape[0]}; calibrating the camera...")
     try:
-        reading = pipeline.read_image(image, args.version, corners=corners,
+        group = args.blocks or pipeline.guess_group(image)
+        reading = pipeline.read_image(image, args.version, corners=corners, group=group,
                                       log=say if args.verbose else lambda *_: None)
     except (ValueError, FileNotFoundError) as error:
         sys.exit(f"FAILED: {error}")
@@ -97,7 +113,7 @@ def main():
         f"({', '.join(f'{n} {name}' for name, n in kinds.items())})")
 
     rings = [r for r in RINGS if r < args.radius] + [args.radius]
-    bands = [tuple(args.y)] if args.y else list(BANDS)
+    bands = [tuple(args.y)] if args.y else height_bands(group, args.version)
     space = pipeline.candidates(args.radius, sum(b - a + 1 for a, b in bands))
     if pipeline.expected_false(reading, 0, space) > 0.01:
         sys.exit(f"FAILED: {len(reading.offsets)} blocks cannot single out one position in that "

@@ -14,7 +14,7 @@ import numpy as np
 from scipy.ndimage import gaussian_filter1d
 from scipy.optimize import least_squares, minimize
 
-from . import read, textures
+from . import read
 from .camera import Camera
 
 FOVS = (70, 90, 110, 80, 100, 60, 50, 30)
@@ -39,7 +39,7 @@ def edge_samples(gray, mask=None, count=30_000, seed=0):
     if mask is not None:
         valid &= mask
     if not valid.any():
-        raise ValueError("no grass-coloured pixels in the lower half of the picture")
+        raise ValueError("no block-coloured pixels in the lower half of the picture")
     threshold = np.percentile(magnitude[valid], 80)
     v, u = np.nonzero(valid & (magnitude > max(threshold, 1.0)))
     if len(u) < 500:
@@ -235,11 +235,10 @@ def _solve(gray, pixels, gradients, tilt, templates, log):
     return best, best_quality
 
 
-def estimate_camera(gray, version="1.21.1", mask=None, log=lambda *_: None):
+def estimate_camera(gray, templates, mask=None, log=lambda *_: None):
     """(params, quality 0..1), params = (pitch, yaw, fov, eye height, x, z)."""
     height, width = gray.shape
     gray = read.as_float(gray)
-    templates = textures.rotations("grass", version)
     pixels, gradients = edge_samples(gray, mask)
     best, best_quality = None, 0.0
     for tilt in tilt_candidates(pixels, gradients, width, height):
@@ -253,8 +252,8 @@ def estimate_camera(gray, version="1.21.1", mask=None, log=lambda *_: None):
     return best, best_quality
 
 
-def camera_from_corners(gray, corners, version="1.21.1"):
-    """Manual fallback: the four image corners of one grass block top, in order around it.
+def camera_from_corners(gray, corners, templates):
+    """Manual fallback: the four image corners of one block top, in order around it.
 
     The black outline of the block under the crosshair is ideal for this.
     """
@@ -268,7 +267,6 @@ def camera_from_corners(gray, corners, version="1.21.1"):
         projected, _ = Camera.from_params(params, width, height).project(points)
         return np.nan_to_num(projected - corners, nan=1e4).ravel()
 
-    templates = textures.rotations("grass", version)
     fits = [least_squares(residual, [pitch, yaw, 70, 2.0, 0.5, 0.5],
                           bounds=([0, -720, 30, 0.3, -30, -30], [90, 720, 112, 20, 30, 30]))
             for yaw in range(0, 360, 30) for pitch in (20, 35, 50, 70)]

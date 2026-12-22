@@ -2,7 +2,10 @@
 // loop: one block evaluation per iteration, moving to the next candidate as soon as the penalty
 // is too high. No GPU lane sits waiting for a neighbour to finish a long candidate.
 
-inline uint rotation_of(int x, int y, int z) {
+// Offsets are (x, z, level, lut): the lut turns the game's number 0..15 into the appearance 0..3.
+inline uint appearance(uint number, int lut) { return (as_uint(lut) >> (2u * number)) & 3u; }
+
+inline uint number_of(int x, int y, int z) {
     const ulong l = (ulong)(long)as_int((uint)x * 3129871u) ^ (ulong)((long)z * 116129781L) ^ (ulong)(long)y;
     const ulong hash = l * (l * 42317861UL + 11UL);  // l*l*42317861 + l*11
     const ulong seed = (ulong)((long)hash >> 16);
@@ -14,34 +17,46 @@ inline uint rotation_of(int x, int y, int z) {
     const uint sum = low + 0x942DE6BAu;
     const uint high = mul_hi(lo, 0xB4600A69u) + mul24(lo & 0xFFFFu, 0xBB20u)
                     + mul24(hi & 0xFFFFu, 0x0A69u) + 0x40u + (sum < low);
-    return abs(as_int((sum >> 16) | (high << 16))) & 3u;
+    return abs(as_int((sum >> 16) | (high << 16))) & 15u;
 }
 
 // Exact pass: the first `exact_count` blocks (the most reliable ones) must match. The first of
-// them sits at offset zero, so a single evaluation tells which of the four orientations is still
-// possible at each position; only that one is tested further.
-__kernel void exact(__constant int4 *offsets,    // [4 * count]: x, z, level per orientation
+// them sits at offset zero, so a single evaluation tells which orientations are still possible at
+// each position; only those are tested further.
+__kernel void exact(__constant int4 *offsets,    // [4 * count]: x, z, level, lut per orientation
                     __constant uint *penalties,  // [4 * count]: four 8-bit penalties packed
                     __constant int *bounds,      // [count]: highest penalty after i + 1 blocks
-                    __constant uint *expected,   // [count]: rotation read, orientation 0
+                    __constant uint *expected,   // [4 * count]: appearance read, per orientation
                     const int count, const int exact_count, const int x0, const int z0,
                     const int y0, const int y1, __global int4 *hits, __global int *hit_penalty,
                     volatile __global int *found, const int capacity) {
     const int x = x0 + (int)get_global_id(0);
     const int z = z0 + (int)get_global_id(1);
     int y = y0, turn = 0, i = 0, penalty = 0;
+    uint mask = 0, first = 0;  // orientations left to test at this height, first block there
     while (y <= y1) {
-        const int index = turn * count + i;
-        const int4 o = i ? offsets[index] : (int4)(0);
-        const uint r = rotation_of(x + o.x, y + o.z, z + o.y);
-        bool failed = false;
-        if (i == 0)
-            turn = (r - expected[0]) & 3u;
-        else if (i < exact_count)
-            failed = r != ((expected[i] + turn) & 3u);
-        penalty += (penalties[turn * count + i] >> (8 * r)) & 255u;
-        failed = failed || penalty > bounds[i];
-        i++;
+        if (!mask) {
+            first = appearance(number_of(x, y, z), offsets[0].w);
+            mask = (uint)(expected[0] == first) | ((uint)(expected[count] == first) << 1)
+                   | ((uint)(expected[2 * count] == first) << 2)
+                   | ((uint)(expected[3 * count] == first) << 3);
+            if (!mask) {
+                y++;
+                continue;
+            }
+            turn = 31 - clz(mask);
+            penalty = (penalties[turn * count] >> (8 * first)) & 255u;
+            i = 1;
+        }
+        bool failed = penalty > bounds[i - 1];
+        if (!failed && i < count) {
+            const int index = turn * count + i;
+            const int4 o = offsets[index];
+            const uint r = appearance(number_of(x + o.x, y + o.z, z + o.y), o.w);
+            penalty += (penalties[index] >> (8 * r)) & 255u;
+            failed = (i < exact_count && r != expected[index]) || penalty > bounds[i];
+            i++;
+        }
         if (failed || i == count) {
             if (!failed) {
                 const int slot = atomic_inc(found);
@@ -50,9 +65,14 @@ __kernel void exact(__constant int4 *offsets,    // [4 * count]: x, z, level per
                     hit_penalty[slot] = penalty;
                 }
             }
-            i = 0;
-            penalty = 0;
-            y++;
+            mask &= ~(1u << turn);
+            if (mask) {
+                turn = 31 - clz(mask);
+                penalty = (penalties[turn * count] >> (8 * first)) & 255u;
+                i = 1;
+            } else {
+                y++;
+            }
         }
     }
 }
@@ -68,7 +88,7 @@ __kernel void search(__constant int4 *offsets, __constant uint *penalties, __con
     while (y <= y1) {
         const int index = turn * count + i;
         const int4 o = offsets[index];
-        const uint r = rotation_of(x + o.x, y + o.z, z + o.y);
+        const uint r = appearance(number_of(x + o.x, y + o.z, z + o.y), o.w);
         penalty += (penalties[index] >> (8 * r)) & 255u;
         const bool failed = penalty > bounds[i];
         i++;
@@ -112,6 +132,31 @@ __kernel void parity(__global uint *table, const int stride, const int x0, const
     table[j * stride + i] = word;
 }
 
+// Netherrack's parity depends on the third bit of |number|, which needs the whole number.
+__kernel void parity_netherrack(__global uint *table, const int stride, const int x0, const int z0,
+                                const int base_y) {
+    const int i = get_global_id(0), j = get_global_id(1);
+    const ulong column = (ulong)(long)as_int((uint)(x0 + i) * 3129871u)
+                         ^ (ulong)((long)(z0 + j) * 116129781L);
+    const ulong l = (column ^ (ulong)(long)base_y) & ~31UL;
+    ulong hash = l * (l * 42317861UL + 11UL);
+    ulong delta = (2UL * l + 1UL) * 42317861UL + 11UL;
+    const uint low = (uint)column & 31u;
+    uint word = 0;
+    for (uint d = 0; d < 32; d++) {
+        const ulong seed = (ulong)((long)hash >> 16);
+        const uint lo = (uint)seed ^ 0xDEECE66Du;
+        const uint hi = (uint)(seed >> 32) ^ 0x5u;
+        const uint sum = lo * 0xB4600A69u + 0x942DE6BAu;
+        const uint high = mul_hi(lo, 0xB4600A69u) + mul24(lo & 0xFFFFu, 0xBB20u)
+                        + mul24(hi & 0xFFFFu, 0x0A69u) + 0x40u + (sum < 0x942DE6BAu);
+        word |= (abs(as_int((sum >> 16) | (high << 16))) >> 2 & 1u) << (d ^ low);
+        hash += delta;
+        delta += 2UL * 42317861UL;
+    }
+    table[j * stride + i] = word;
+}
+
 // Keeps the (position, orientation) pairs whose `filter_count` blocks on the reference level have
 // the parity that was read, then checks the survivors in full.
 __kernel void match(__global const uint *table, const int stride, const int pad,
@@ -139,7 +184,7 @@ __kernel void match(__global const uint *table, const int stride, const int pad,
             int penalty = 0, k = 0;
             for (; k < count; k++) {
                 const int4 o = offsets[turn * count + k];
-                const uint r = rotation_of(x + o.x, y + o.z, z + o.y);
+                const uint r = appearance(number_of(x + o.x, y + o.z, z + o.y), o.w);
                 penalty += (penalties[turn * count + k] >> (8 * r)) & 255u;
                 if (penalty > bounds[k]) break;
             }

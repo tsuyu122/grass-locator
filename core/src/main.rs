@@ -4,19 +4,20 @@
 //! Algorithm reference: CoordsFinder (MIT), https://github.com/earmarks/CoordsFinder
 //!
 //! Usage:
-//!   grass-core predict < positions.txt        (lines "x y z" -> rotation 0..3)
+//!   grass-core predict < positions.txt        (lines "x y z" -> the game's number 0..15)
 //!   grass-core search obs.txt [--x A B] [--y A B] [--z A B] [--threads N] [--limit P] [--top K]
 //!
-//! obs.txt has one line per block read: "dx dy dz p0 p1 p2 p3", where pN is the penalty
-//! (integer >= 0) for the block having rotation N. Offsets are relative, in the reader's frame;
-//! all four orientations with respect to the world are tried here.
+//! obs.txt has one line per block read: "dx dy dz lut p0 ... p15". lut holds 16 two-bit fields
+//! that turn the game's number into the block's appearance k; p[4t + k] is the penalty (integer
+//! >= 0) for appearance k when the reader's frame is turned t x 90 degrees from the world.
+//! Offsets are relative, in the reader's frame.
 
 use std::io::{BufRead, Write};
 use std::sync::atomic::{AtomicI32, AtomicU32, Ordering};
 use std::sync::Mutex;
 
 #[inline(always)]
-fn rotation(x: i32, y: i32, z: i32) -> usize {
+fn number(x: i32, y: i32, z: i32) -> u32 {
     let l = (x.wrapping_mul(3129871) as i64) ^ (z as i64).wrapping_mul(116129781) ^ (y as i64);
     let l = l
         .wrapping_mul(l)
@@ -28,7 +29,7 @@ fn rotation(x: i32, y: i32, z: i32) -> usize {
         .wrapping_mul(0xBB20B4600A69)
         .wrapping_add(0x40942DE6BA);
     let n = (state >> 16) as u32 as i32;
-    (n.wrapping_abs() as u32 & 3) as usize
+    n.wrapping_abs() as u32 & 15
 }
 
 #[derive(Clone, Copy)]
@@ -36,20 +37,17 @@ struct Obs {
     dx: i32,
     dy: i32,
     dz: i32,
-    pen: [u32; 4],
+    lut: u32,
+    pen: [[u32; 4]; 4],
 }
 
-/// Rotate an observation `turns` x 90 degrees (east -> south) from reader frame to world.
+/// Offsets of an observation as seen from a reader frame turned `turns` x 90 degrees.
 fn orient(obs: &Obs, turns: usize) -> Obs {
     let (mut dx, mut dz) = (obs.dx, obs.dz);
     for _ in 0..turns {
         (dx, dz) = (-dz, dx);
     }
-    let mut pen = [0; 4];
-    for r in 0..4 {
-        pen[(r + turns) % 4] = obs.pen[r];
-    }
-    Obs { dx, dy: obs.dy, dz, pen }
+    Obs { dx, dz, ..*obs }
 }
 
 #[derive(Clone, Copy)]
@@ -95,7 +93,8 @@ fn search(obs: &[Obs], range: &Range, threads: usize, limit: u32, top: usize) ->
                             for y in range.y.0..=range.y.1 {
                                 let mut penalty = 0;
                                 for o in list {
-                                    penalty += o.pen[rotation(x + o.dx, y + o.dy, z + o.dz)];
+                                    let n = number(x + o.dx, y + o.dy, z + o.dz);
+                                    penalty += o.pen[turns][(o.lut >> (2 * n) & 3) as usize];
                                     if penalty > max {
                                         break;
                                     }
@@ -136,7 +135,7 @@ fn main() {
             let mut out = std::io::BufWriter::new(std::io::stdout().lock());
             for line in std::io::stdin().lock().lines() {
                 let v = numbers(&line.unwrap());
-                writeln!(out, "{}", rotation(v[0] as i32, v[1] as i32, v[2] as i32)).unwrap();
+                writeln!(out, "{}", number(v[0] as i32, v[1] as i32, v[2] as i32)).unwrap();
             }
         }
         Some("search") => {
@@ -150,7 +149,8 @@ fn main() {
                         dx: v[0] as i32,
                         dy: v[1] as i32,
                         dz: v[2] as i32,
-                        pen: [v[3] as u32, v[4] as u32, v[5] as u32, v[6] as u32],
+                        lut: v[3] as u32,
+                        pen: std::array::from_fn(|t| std::array::from_fn(|k| v[4 + 4 * t + k] as u32)),
                     }
                 })
                 .collect();
@@ -195,14 +195,18 @@ mod tests {
         let origin = (1234, 70, -5678);
         for turns in 0..4 {
             // The pattern as the reader would see it: its frame turned `turns` times from the world.
+            let lut = 0xE4E4_E4E4u32; // appearance = number % 4, turned textures
             let obs: Vec<Obs> = (0..36)
                 .map(|n| {
                     let (dx, dz) = (n % 6 - 3, n / 6 - 3);
-                    let world = orient(&Obs { dx, dy: 0, dz, pen: [0; 4] }, turns);
-                    let seen = rotation(origin.0 + world.dx, origin.1, origin.2 + world.dz);
-                    let mut pen = [10; 4];
-                    pen[(seen + 4 - turns) % 4] = 0;
-                    Obs { dx, dy: 0, dz, pen }
+                    let flat = Obs { dx, dy: 0, dz, lut, pen: [[0; 4]; 4] };
+                    let world = orient(&flat, turns);
+                    let k = number(origin.0 + world.dx, origin.1, origin.2 + world.dz) as usize % 4;
+                    let seen = (k + 4 - turns) % 4;
+                    let pen = std::array::from_fn(|t| {
+                        std::array::from_fn(|k| if (k + 4 - t) % 4 == seen { 0 } else { 10 })
+                    });
+                    Obs { pen, ..flat }
                 })
                 .collect();
             let range = Range { x: (1000, 1500), y: (60, 80), z: (-6000, -5500) };

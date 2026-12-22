@@ -20,7 +20,7 @@ def _device():
     context = cl.Context([device])
     source = (Path(__file__).parent / "search.cl").read_text(encoding="utf-8")
     program = cl.Program(context, source).build()
-    kernels = {name: cl.Kernel(program, name) for name in ("search", "exact", "parity", "match")}
+    kernels = {name: cl.Kernel(program, name) for name in ("search", "exact", "parity", "parity_netherrack", "match")}
     return device, context, cl.CommandQueue(context), kernels
 
 
@@ -36,23 +36,36 @@ def device_name():
     return _device()[0].name
 
 
-def _tables(offsets, penalties, slack, rate):
-    """Offsets (n, 3: x, z, level) and penalties (n, 4) -> tables for the four orientations."""
+# luts turn the game's number 0..15 into the appearance 0..3 (two bits each)
+EVERY_FOURTH = 0xE4E4E4E4
+
+
+def _tables(offsets, penalties, luts, slack, rate):
+    """Offsets (n, 3: x, z, level), penalties (n, 4, 4) -> tables for the four orientations."""
     count = len(offsets)
     rotated = np.zeros((4, count, 4), np.int32)
     packed = np.zeros((4, count), np.uint32)
     current = offsets[:, :2].copy()
     rotated[:, :, 2] = offsets[:, 2]
+    rotated[:, :, 3] = luts.view(np.int32)
     for turn in range(4):
         rotated[turn, :, :2] = current
         current = np.stack([-current[:, 1], current[:, 0]], axis=1)
-        for r in range(4):
-            packed[turn] |= (np.minimum(penalties[:, r], 255).astype(np.uint32)
-                             << (8 * ((r + turn) % 4)))
-    mean = penalties.mean(axis=1)
+        for k in range(4):
+            packed[turn] |= np.minimum(penalties[:, turn, k], 255).astype(np.uint32) << (8 * k)
+    mean = penalties.mean(axis=2).min(axis=1)
     bounds = np.minimum(int(0.35 * mean.sum()), slack + rate * np.cumsum(mean)).astype(np.int32)
     return rotated.reshape(-1, 4), packed.reshape(-1), bounds
 
+
+def _parity_kernel(lut):
+    """Name of the table kernel whose bit is the parity of the appearance, if there is one."""
+    parities = [(lut >> (2 * v)) & 1 for v in range(16)]
+    if parities == [v & 1 for v in range(16)]:
+        return "parity"
+    if parities == [(v >> 2) & 1 for v in range(16)]:
+        return "parity_netherrack"
+    return None
 
 class Searcher:
     """One set of observations loaded on the GPU.
@@ -64,34 +77,37 @@ class Searcher:
     exact pass.
     """
 
-    def __init__(self, offsets, penalties, slack=80, rate=0.35, exact=0):
+    def __init__(self, offsets, penalties, slack=80, rate=0.35, exact=0, luts=None):
         _, self.context, self.queue, kernels = _device()
         offsets = np.array(offsets, np.int32)
         self.count = len(offsets)
+        luts = (np.full(self.count, EVERY_FOURTH, np.uint32) if luts is None
+                else np.array(luts, np.uint32))
         self.exact = min(exact, self.count)
         levels, per_level = np.unique(offsets[:, 2], return_counts=True)
         level = levels[np.argmax(per_level)]
-        self.table = bool(self.exact) and per_level.max() >= FILTER_MINIMUM
+        self.parity = _parity_kernel(int(luts[0])) if (luts == luts[0]).all() else None
+        self.table = bool(self.exact and self.parity) and per_level.max() >= FILTER_MINIMUM
         # The exact and table kernels need a block at (0, 0, 0); hits are moved back afterwards.
         anchor = int(np.argmax(offsets[:, 2] == level)) if self.table else 0
         self.shift = offsets[anchor].copy() if self.exact else np.zeros(3, np.int32)
-        tables = list(_tables(offsets - self.shift, penalties, slack, rate))
+        tables = list(_tables(offsets - self.shift, penalties, luts, slack, rate))
         read_only = cl.mem_flags.READ_ONLY | cl.mem_flags.COPY_HOST_PTR
         self.kernels = kernels
         if self.table:
             flat = np.nonzero(offsets[:, 2] == level)[0][:FILTER_BLOCKS]
             rotated = tables[0].reshape(4, self.count, 4)[:, flat]
-            seen = np.argmin(penalties[flat], axis=1)
+            seen = np.argmin(penalties[flat], axis=2)  # (blocks, orientation)
             chosen = np.zeros_like(rotated)
             chosen[..., :2] = rotated[..., :2]
             for turn in range(4):
-                chosen[turn, :, 2] = (seen + turn) & 1
+                chosen[turn, :, 2] = seen[:, turn] & 1
             self.filter_count = len(flat)
             self.pad = int(np.abs(chosen[..., :2]).max())
             self.filter = cl.Buffer(self.context, read_only, hostbuf=chosen.reshape(-1, 4))
             self.words, self.words_size = None, 0
         elif self.exact:
-            tables.append(np.argmin(penalties, axis=1).astype(np.uint32))
+            tables.append(np.argmin(penalties, axis=2).T.astype(np.uint32).ravel())
         self.kernel = None if self.table else kernels["exact" if self.exact else "search"]
         self.inputs = [cl.Buffer(self.context, read_only, hostbuf=t) for t in tables]
         self.hits = cl.Buffer(self.context, cl.mem_flags.READ_WRITE, CAPACITY * 16)
@@ -110,7 +126,7 @@ class Searcher:
             self.words_size = stride * rows
             self.words = cl.Buffer(self.context, cl.mem_flags.READ_WRITE, self.words_size * 4)
         for base in range(y0 // 32 * 32, y1 + 1, 32):
-            parity = self.kernels["parity"]
+            parity = self.kernels[self.parity]
             parity.set_args(self.words, *map(np.int32, (stride, x0 - self.pad, z0 - self.pad, base)))
             cl.enqueue_nd_range_kernel(self.queue, parity, (stride, rows), None)
             match = self.kernels["match"]
@@ -163,14 +179,14 @@ def tiles(radius, inner, side, center=(0, 0)):
 
 
 def search(offsets, penalties, rings, y_bands, slack=80, rate=0.35, exact=0, stop=None,
-           progress=None, center=(0, 0), top=8, enough=None):
+           progress=None, center=(0, 0), top=8, enough=None, luts=None):
     """Sweep the rings of radius `rings` over each height band.
 
     `stop(best_hit)` ends the search when it returns True (checked after each tile), and
     `enough(best_hits)` when it returns True after a whole ring has been swept.
     Returns (best hits, total under the limit, candidates tested, seconds).
     """
-    searcher = Searcher(offsets, penalties, slack, rate, exact)
+    searcher = Searcher(offsets, penalties, slack, rate, exact, luts)
     best, under, tested, inner = [], 0, 0, 0
     start = last = time.time()
     speed = 2e11 if searcher.table else 2e10  # candidates/s, corrected after the first tile
