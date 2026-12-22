@@ -1,20 +1,26 @@
 # grass-locator
 
+[![tests](https://github.com/tsuyu122/grass-locator/actions/workflows/tests.yml/badge.svg)](https://github.com/tsuyu122/grass-locator/actions/workflows/tests.yml)
+
 Give it a Minecraft screenshot with some ground in it, get back the world coordinates where it was
-taken. Java Edition **1.13 to 1.21.1**.
+taken. Java Edition **1.13 and newer**. No world seed, no F3, no manual labelling.
+
+![A screenshot of grass, sand and dirt path](docs/example.jpg)
 
 ```
-> python locate.py screenshot.png
-picture 2559x1439; calibrating the camera...
-camera: pitch 33.3, FOV 110.1, eyes 2.27 blocks above the ground (block match 0.99)
-legible blocks: 64 (41 grass, 18 path, 5 sand)
+> grass-locator docs/example.jpg
+picture 1920x1017, textures from 1.21.1; calibrating the camera...
+camera: pitch 27.2, FOV 89.9, eyes 1.62 blocks above the ground (block match 1.00)
+legible blocks: 64 (5 dirt, 55 grass, 2 path, 2 sand)
 exact search on gfx1031...
 
-FOUND: x = <x>  z = <z>, yaw -34.9, pitch 33.3
-       y = 64.0 as F3 shows it (sneaking)
+FOUND: x = -76279.6  z = 50562.9, yaw -165.2, pitch 27.2
+       y = 134.0 as F3 shows it (standing)
+block under the camera: -76280 133 50562
+blocks that agree with this position: 100%; wrong positions expected to fit this well: 5.1e-26
 ```
 
-No world seed, no F3, no manual labelling.
+The game reported `-76279.6 / 134 / 50562.9`, yaw -165.2, for that picture.
 
 ## Why it works
 
@@ -23,91 +29,159 @@ The game draws some blocks in one of four ways, chosen by a pure function of the
 Each block you can read gives 2 bits, so a few dozen of them single out one position among
 trillions.
 
+1. **Calibrate**: find pitch, yaw, FOV and eye height from the texel grid of the ground.
+2. **Read**: un-project every block top and compare it with the possible appearances.
+3. **Search**: try every position and orientation on the GPU.
+4. **Decide**: answer only if it is very unlikely that another position fits as well by chance.
+
+There is no machine learning in it: the textures and the algorithm are known exactly.
+
 | `--blocks` | Blocks read | What varies on the top face |
 |---|---|---|
-| `ground` | grass, dirt path, dirt, sand | quarter turns |
+| `ground` | grass, dirt path (1.14+), dirt, sand | quarter turns |
 | `stone` | stone, deepslate, bedrock | mirrored or not, half turn or not |
 | `netherrack` | netherrack | quarter turns (16 model variants) |
 
 The group is guessed from the colours. Netherrack coordinates are Nether coordinates. Deepslate
 placed sideways by a player shows another face and is not recognised.
 
-1. **Calibrate**: find pitch, yaw, FOV and eye height from the texel grid of the ground.
-2. **Read**: un-project every block top and compare it with the four rotations, on several heights.
-3. **Search**: try every position and orientation on the GPU, nearest to 0,0 first.
-4. **Decide**: answer only if it is very unlikely that another position fits as well by chance.
+This is what it read in that screenshot: every outlined block, and which way its texture was found
+to point.
 
-There is no machine learning in it: the textures and the algorithm are known exactly.
+![The same screenshot with each block that was read outlined and marked with an arrow](docs/reading.jpg)
+
+A few dozen blocks are far more than enough:
+
+![Chance of a wrong position fitting, falling with the number of blocks read](docs/blocks-needed.png)
 
 ## Install
-
-Python 3.11+, an OpenCL GPU driver, and the Minecraft version of the screenshot installed (the
-textures are read from your own jar; none are included here).
+You need Python 3.10+, an OpenCL GPU driver (it comes with the normal AMD, Nvidia and Intel
+drivers), and the Minecraft version of the screenshot installed: the textures are read from your
+own game, none are included here.
 
 ```
-pip install -r requirements.txt
-python locate.py screenshot.png
+git clone https://github.com/tsuyu122/grass-locator
+cd grass-locator
+pip install .
+grass-locator screenshot.png
 ```
 
-Without a GPU, build the CPU fallback (Rust) and use `--cpu` with a small `--radius`:
+`python locate.py screenshot.png` does the same without installing.
+
+### A window instead of the terminal
+
+```
+pip install ".[gui]"
+grass-locator-gui
+```
+
+Open a file, paste with Ctrl+V, or drop a picture on the window.
+
+### Without a GPU
+
+Build the CPU search (needs [Rust](https://rustup.rs)) from a clone and limit the area:
 
 ```
 cargo build --release --manifest-path core/Cargo.toml
 python locate.py screenshot.png --cpu --radius 5000 --y 62 80
 ```
 
+For an installed package, point `GRASS_CORE` to the built `grass-core` program.
+
 ## Options
 
 | Option | Meaning |
 |---|---|
-| `--version 1.20.1` | which installed jar to take textures from (default 1.21.1) |
+| `--version 1.20.1` | the version the screenshot is from (default: 1.21.1 or your newest) |
 | `--blocks stone` | `ground`, `stone` or `netherrack` (default: guessed) |
 | `--radius 30000` | search `\|x\|, \|z\| <= radius` (default 100 000) |
 | `--y 60 90` | height of the ground block, if you know it |
-| `--corners x,y x,y x,y x,y` | manual calibration: the image corners of one grass block, e.g. the black outline of the block under the crosshair |
+| `--corners x,y x,y x,y x,y` | manual calibration: the image corners of one block top, e.g. the black outline of the block under the crosshair |
 | `--verbose` | show each calibration attempt |
 
 Set `MINECRAFT_DIR` if your game is not in the default folder.
 
+`--version` matters in one way above all: **1.21.2 changed how the variant is picked**, so a
+screenshot read with the other side of that line is not found.
+
+The exit code is 0 for a `FOUND` answer, 2 for an `APPROXIMATE` one (the position explains too few
+of the blocks to be trusted to the block) and 1 when there is no answer.
+
 ## What makes a good screenshot
 
-- Ground close to the camera, looking down somewhat, F1 to hide the HUD if possible.
+- Ground close to the camera, looking down somewhat. F1 to hide the HUD if you can.
 - The more uncovered blocks the better: plants and mobs hide information.
 - Full resolution, no shaders, default textures.
 
-It does **not** work on distant landscapes where grass covers the ground and the camera looks at
-the horizon: there is no readable texel grid.
-
-## Limits
-
-- Java Edition 1.13 to 1.21.1 only. 1.21.2 changed how the rotation is derived, and Bedrock and
-  older Sodium versions use other algorithms.
-- Validated against the real game on 1.21.1 only.
-- Coordinates within 100 000 blocks of 0,0 by default. Larger areas need more legible blocks and
-  take longer.
-- Resource packs, shaders and snow break the reading.
+It does **not** work on distant landscapes where the camera looks at the horizon: there is no
+readable texel grid.
 
 ## Measured results
 
-Every block the game drew in the captured data matches the algorithm: 247,770 top faces of the eight
-blocks on 1.21.1, with no mismatch. An end-to-end accuracy table for the current
-code is still being measured.
+Screenshots taken by the capture mod, so the true position is known. The program never sees it.
 
-On an RX 6750 XT a GPU search tests 200 to 400 billion positions per second.
+![Share of screenshots located correctly or refused, per test set](docs/results.png)
+
+| Set | Screenshots | Correct | Refused | Wrong |
+|---|---|---|---|---|
+| Held-out test, 1.21.1 (never used for tuning) | 71 | 69 | 2 | 0 |
+| Stone, deepslate, bedrock, netherrack, 1.21.1 | 48 | 46 | 2 | 0 |
+| 1.20.1 | 24 | 24 | 0 | 0 |
+| 1.21.2 | 28 | 28 | 0 | 0 |
+| 1.21.4 | 28 | 28 | 0 | 0 |
+| **Total** | **199** | **195** | **4** | **0** |
+
+The four refusals read the blocks correctly but found too few of them for a unique answer.
+
+How to read these numbers:
+
+- The scenes are clean: no HUD, mobs or items in hand. Expect less from everyday screenshots.
+- To keep the run short, the evaluation searches +-5000 blocks around a point drawn at random near
+  the answer (`--window 5000`). The bar for accepting an answer stays that of the full
+  +-100 000 search.
+
+Search speed, which decides how long a full search takes:
+
+![Positions tested per second on CPU and GPU](docs/speed.png)
+
+A full +-100 000 search of one height band takes well under a minute on the GPU, and stops early
+once the answer is clear.
+
+## Supported versions
+
+| Versions | How they were checked |
+|---|---|
+| 1.20.1, 1.21.1, 1.21.2, 1.21.4 | screenshots with ground truth from the game: every recorded block face matches |
+| 1.16.5 | real player screenshots located correctly |
+| 1.13 to 1.21.11, 26.3, 26.4.1 (see `tools/check_versions.py`) | static check of the official jar: variant lists, textures, position hash |
+
+## Limits
+
+- Java Edition only. Bedrock Edition and Sodium before 0.5 pick variants differently.
+- Coordinates within 100 000 blocks of 0,0 by default. Larger areas need more legible blocks and
+  take longer.
+- Resource packs, shaders and snow break the reading.
+- Developed on Windows with an AMD RX 6750 XT. The tests also run on Linux and macOS (CPU
+  search); GPU search on other vendors and systems is untested.
 
 ## Development
 
 ```
+cargo build --release --manifest-path core/Cargo.toml
 python -m unittest discover tests          # no Minecraft needed: the ground is rendered in the test
 cargo test --release --manifest-path core/Cargo.toml
+python tools/bench.py                      # GPU search speed
+python tools/make_charts.py                # redraw the pictures in docs/
+python tools/check_versions.py             # downloads jars from Mojang into data/
 ```
 
-`capture-mod/` is a small Fabric mod that takes screenshots with ground truth by itself:
-it builds scenes at random coordinates in a throwaway world and records the rotations the game
-actually drew. It needs a Java 21 JDK and runs on Windows with:
+`capture-mod/` is a small Fabric mod that takes screenshots with ground truth by itself: it builds
+scenes at random coordinates in a throwaway world and records how the game actually drew each
+block. It needs a Java 21 JDK and runs on Windows with:
 
 ```
 tools\capture.ps1 dev -Seed 1
+tools\capture.ps1 v1214 -Seed 55 -Mc 1.21.4
 python tools/check_algorithm.py data/dev
 python tools/evaluate.py data/dev
 ```
@@ -118,3 +192,7 @@ python tools/evaluate.py data/dev
   (MIT) and verified against the game.
 - Not affiliated with Mojang or Microsoft. Minecraft textures are not distributed here.
 - A screenshot can reveal where you are on a server. Keep that in mind before posting one.
+
+## License
+
+[MIT](LICENSE)
