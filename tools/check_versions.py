@@ -23,7 +23,8 @@ from locator import textures  # noqa: E402
 
 MANIFEST = "https://piston-meta.mojang.com/mc/game/version_manifest_v2.json"
 VERSIONS = ["1.13", "1.13.2", "1.14.4", "1.15.2", "1.16.5", "1.17.1", "1.18.2", "1.19.4",
-            "1.20.1", "1.20.6", "1.21", "1.21.1"]
+            "1.20.1", "1.20.6", "1.21", "1.21.1",
+            "1.21.2", "1.21.4", "1.21.5", "1.21.8", "1.21.11", "26.3", "26.4.1"]
 # x * 3129871 ^ z * 116129781L, then l * l * 42317861L + l * 11L
 HASH_CONSTANTS = {(3, 3129871), (5, 116129781), (5, 42317861)}
 BLOCK_FILES = {"grass": ("grass_block",), "path": ("dirt_path", "grass_path"), "dirt": ("dirt",),
