@@ -22,6 +22,8 @@ FOVS = (70, 90, 110, 80, 100, 60, 50, 30)
 PLAYER_HEIGHTS = (1.62, 1.27, 1.5575, 2.62)
 GOOD_ENOUGH = 0.9  # a slightly wrong camera can score 0.85, so keep looking below this
 LOST = 0.6         # a best match below this means the grid was not found
+BROAD = 0.5        # summed margins per visible block that settle the choice at once
+EXTRA_TRIES = 3    # other tilts still tried after a good but narrow camera
 EDGE_SPREAD = 3.0  # degrees
 
 
@@ -248,19 +250,32 @@ def estimate_camera(gray, templates, mask=None, log=lambda *_: None):
     """(params, quality 0..1), params = (pitch, yaw, fov, eye height, x, z)."""
     height, width = gray.shape
     gray = read.as_float(gray)
-    best, best_quality = None, 0.0
+    # A wrong FOV or height can still match a handful of blocks almost perfectly (steep views are
+    # the worst), so good cameras are ranked by the margins summed over every visible block.
+    best, best_quality, best_rank = None, 0.0, (False, 0.0)
     for declutter in (False, True):
         if declutter:
             if best_quality >= LOST:
                 break
             log("  the grid did not line up; trying again without plant and HUD edges")
         pixels, gradients = edge_samples(gray, mask, declutter=declutter)
+        extra = 0
         for tilt in tilt_candidates(pixels, gradients, width, height):
             params, quality = _solve(gray, pixels, gradients, tilt, templates, log)
-            if quality > best_quality:
-                best, best_quality = params, quality
-            if best_quality >= GOOD_ENOUGH:
-                break
+            if params is None:
+                continue
+            corr = _correlations(gray, params, templates, 14)
+            margins = _margin_sum(corr)
+            good = quality >= GOOD_ENOUGH
+            rank = (good, margins if good else quality)
+            if rank > best_rank:
+                best, best_quality, best_rank = params, quality, rank
+            if best_rank[0]:
+                if best_rank[1] >= BROAD * len(corr):
+                    break
+                extra += 1
+                if extra > EXTRA_TRIES:
+                    break
     if best is None:
         raise ValueError("could not find the texel grid")
     return best, best_quality
