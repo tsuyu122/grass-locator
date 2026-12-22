@@ -118,7 +118,8 @@ readable texel grid.
 
 ## Measured results
 
-Screenshots taken by the capture mod, so the true position is known. The program never sees it.
+Screenshots taken at known positions, by the capture mod or, for 1.13.2, by the unmodified game.
+The program never sees the position.
 
 ![Share of screenshots located correctly or refused, per test set](docs/results.png)
 
@@ -126,12 +127,15 @@ Screenshots taken by the capture mod, so the true position is known. The program
 |---|---|---|---|---|
 | Held-out test, 1.21.1 (never used for tuning) | 71 | 69 | 2 | 0 |
 | Stone, deepslate, bedrock, netherrack, 1.21.1 | 48 | 46 | 2 | 0 |
+| 1.13.2 (unmodified game) | 24 | 23 | 1 | 0 |
+| 1.14.4 | 24 | 22 | 2 | 0 |
+| 1.15.2 | 24 | 23 | 1 | 0 |
 | 1.20.1 | 24 | 24 | 0 | 0 |
 | 1.21.2 | 28 | 28 | 0 | 0 |
 | 1.21.4 | 28 | 28 | 0 | 0 |
-| **Total** | **199** | **195** | **4** | **0** |
+| **Total** | **271** | **263** | **8** | **0** |
 
-The four refusals read the blocks correctly but found too few of them for a unique answer.
+Every refusal is for the same reason: too few blocks could be read for a unique answer.
 
 How to read these numbers:
 
@@ -151,9 +155,22 @@ once the answer is clear.
 
 | Versions | How they were checked |
 |---|---|
-| 1.20.1, 1.21.1, 1.21.2, 1.21.4 | screenshots with ground truth from the game: every recorded block face matches |
+| 1.14.4, 1.15.2, 1.20.1, 1.21.1, 1.21.2, 1.21.4 | screenshots with ground truth from the game: every recorded block face matches |
+| 1.13.2 | screenshots from the unmodified game, taken at known positions |
 | 1.16.5 | real player screenshots located correctly |
 | 1.13 to 1.21.11, 26.3, 26.4.1 (see `tools/check_versions.py`) | static check of the official jar: variant lists, textures, position hash |
+
+## Where the search runs
+
+| System | GPU (OpenCL) search | CPU search |
+|---|---|---|
+| Windows, AMD RX 6750 XT | used daily | tested in CI |
+| Linux | kernels tested in CI with PoCL (OpenCL on the CPU) | tested in CI |
+| macOS, Intel | kernels tested in CI with Apple's OpenCL on the CPU | tested in CI |
+| macOS, Apple silicon | untested | tested in CI |
+| Nvidia and Intel GPUs | **untested** | |
+
+To check yours, run `python tools/bench.py` from a clone: every line must say `ok`.
 
 ## Limits
 
@@ -161,8 +178,6 @@ once the answer is clear.
 - Coordinates within 100 000 blocks of 0,0 by default. Larger areas need more legible blocks and
   take longer.
 - Resource packs, shaders and snow break the reading.
-- Developed on Windows with an AMD RX 6750 XT. The tests also run on Linux and macOS (CPU
-  search); GPU search on other vendors and systems is untested.
 
 ## Development
 
@@ -177,7 +192,7 @@ python tools/check_versions.py             # downloads jars from Mojang into dat
 
 `capture-mod/` is a small Fabric mod that takes screenshots with ground truth by itself: it builds
 scenes at random coordinates in a throwaway world and records how the game actually drew each
-block. It needs a Java 21 JDK and runs on Windows with:
+block. It covers 1.14.4 onwards, needs a Java 21 JDK and runs on Windows with:
 
 ```
 tools\capture.ps1 dev -Seed 1
@@ -185,6 +200,9 @@ tools\capture.ps1 v1214 -Seed 55 -Mc 1.21.4
 python tools/check_algorithm.py data/dev
 python tools/evaluate.py data/dev
 ```
+
+1.13 has no official mod loader, so `tools/capture_vanilla.py` drives the unmodified game through
+a local server instead.
 
 ## Credits and notes
 

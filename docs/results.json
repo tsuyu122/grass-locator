@@ -33,5 +33,26 @@
   "approximate": 0,
   "wrong": 0,
   "total": 28
+ },
+ "v1132": {
+  "correct": 23,
+  "refused": 1,
+  "approximate": 0,
+  "wrong": 0,
+  "total": 24
+ },
+ "v1144": {
+  "correct": 22,
+  "refused": 2,
+  "approximate": 0,
+  "wrong": 0,
+  "total": 24
+ },
+ "v1152": {
+  "correct": 23,
+  "refused": 1,
+  "approximate": 0,
+  "wrong": 0,
+  "total": 24
  }
 }

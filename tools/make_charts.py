@@ -27,6 +27,7 @@ DOCS = ROOT / "docs"
 SURFACE, INK, MUTED, GRID = "#ffffff", "#191919", "#666666", "#e6e6e6"
 BLUE, GOOD, REFUSED, WRONG = "#257de0", "#008a17", "#b4b4b4", "#ec4647"
 SETS = [("test", "Held-out test, 1.21.1"), ("blocks", "Stone, deepslate, bedrock, netherrack"),
+        ("v1132", "Version 1.13.2"), ("v1144", "Version 1.14.4"), ("v1152", "Version 1.15.2"),
         ("v1201", "Version 1.20.1"), ("v1212", "Version 1.21.2"), ("v1214", "Version 1.21.4")]
 
 plt.rcParams.update({
