@@ -11,7 +11,7 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from locator import gpu, pipeline, textures  # noqa: E402
+from locator import cli, gpu, pipeline, textures  # noqa: E402
 from locator.camera import Camera  # noqa: E402
 from locator.rotation import rotation, variant  # noqa: E402
 
@@ -66,6 +66,17 @@ class RotationTest(unittest.TestCase):
             self.assertEqual(rotation(x, y, z), turns, (x, y, z))
 
 
+class VersionTest(unittest.TestCase):
+    def test_version_names(self):
+        self.assertEqual(textures.version_key("1.21.1"), (1, 21, 1))
+        self.assertEqual(textures.version_key("1.20.1-forge-47.4.28"), ())
+        self.assertLess(textures.version_key("1.9"), textures.version_key("1.13"))
+
+    def test_bedrock_looks_at_the_floor_first(self):
+        self.assertEqual(cli.height_bands("stone", "1.21.1", ["bedrock"] * 20)[0], (-64, -60))
+        self.assertEqual(cli.height_bands("stone", "1.16.5", ["bedrock"] * 20)[0], (0, 4))
+
+
 class PipelineTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -93,6 +104,9 @@ class PipelineTest(unittest.TestCase):
         position, _, _ = pipeline.camera_in_world(reading, hit)
         expected = (ORIGIN[0] + CAMERA[4], ORIGIN[1] + 1 + CAMERA[3], ORIGIN[2] + CAMERA[5])
         np.testing.assert_allclose(position, expected, atol=0.2)
+        self.assertGreater(pipeline.agreement(reading, hit), 0.95)
+        # a position one block off must not pass for an exact answer
+        self.assertLess(pipeline.agreement(reading, dict(hit, x=hit["x"] + 1)), 0.6)
 
     def test_automatic_calibration_and_search(self):
         reading = pipeline.read_image(self.picture)
