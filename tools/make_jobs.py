@@ -81,8 +81,13 @@ def underground(rng):
     return jobs
 
 
+def versions(rng):
+    """A shorter set for checking another game version (tools\capture.ps1 v1201 -Mc 1.20.1)."""
+    return [j for j in mixed(rng) if j["name"].startswith(("player", "clean", "1080p"))]
+
+
 SETS = {"smoke": smoke, "dev": mixed, "test": mixed, "blocks": underground,
-        "blockstest": underground}
+        "blockstest": underground, "v1201": versions}
 
 
 def main():

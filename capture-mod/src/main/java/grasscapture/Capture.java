@@ -7,13 +7,18 @@ import java.io.File;
 import java.io.Reader;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.lang.reflect.Method;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Random;
+import java.util.function.Function;
 import net.minecraft.client.Camera;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.Options;
+import net.minecraft.client.renderer.LevelRenderer;
 import net.minecraft.client.Screenshot;
 import net.minecraft.client.gui.screens.TitleScreen;
 import net.minecraft.client.renderer.block.model.BakedQuad;
@@ -21,6 +26,7 @@ import net.minecraft.client.renderer.texture.TextureAtlasSprite;
 import net.minecraft.client.resources.model.BakedModel;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
+import net.minecraft.core.RegistryAccess;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.resources.ResourceLocation;
@@ -36,6 +42,7 @@ import net.minecraft.world.level.WorldDataConfiguration;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.levelgen.WorldDimensions;
 import net.minecraft.world.level.levelgen.WorldOptions;
 import net.minecraft.world.level.levelgen.presets.WorldPresets;
 
@@ -132,7 +139,7 @@ public final class Capture {
                     wait = 40;
                     return;
                 }
-                if (!mc.levelRenderer.hasRenderedAllSections()) {
+                if (!allRendered(mc)) {
                     wait = 5;
                     return;
                 }
@@ -160,16 +167,61 @@ public final class Capture {
         LevelSettings settings = new LevelSettings("grasscapture", GameType.SPECTATOR, false,
                 Difficulty.PEACEFUL, true, new GameRules(), WorldDataConfiguration.DEFAULT);
         String name = "grasscapture-" + System.currentTimeMillis();
-        mc.createWorldOpenFlows().createFreshLevel(name, settings, new WorldOptions(1L, false, false),
-                access -> access.registryOrThrow(Registries.WORLD_PRESET)
-                        .getHolderOrThrow(WorldPresets.FLAT).value().createWorldDimensions(),
-                mc.screen);
+        Function<RegistryAccess, WorldDimensions> flat = access -> access
+                .registryOrThrow(Registries.WORLD_PRESET)
+                .getHolderOrThrow(WorldPresets.FLAT).value().createWorldDimensions();
+        WorldOptions options = new WorldOptions(1L, false, false);
+        Object flows = mc.createWorldOpenFlows();
+        for (Method method : flows.getClass().getMethods()) {
+            if (!method.getName().equals("createFreshLevel")) continue;
+            // 1.20.1 takes four arguments; later versions also take the screen to return to
+            Object[] args = { name, settings, options, flat, mc.screen };
+            try {
+                method.invoke(flows, Arrays.copyOf(args, method.getParameterCount()));
+            } catch (ReflectiveOperationException e) {
+                throw new IllegalStateException(e);
+            }
+            return;
+        }
+        throw new IllegalStateException("createFreshLevel not found");
+    }
+
+    // The few calls that differ between game versions are made by name: this mod only ever runs
+    // in the development client, where the official names are the ones in use.
+
+    private static boolean allRendered(Minecraft mc) throws ReflectiveOperationException {
+        Method method;
+        try {
+            method = LevelRenderer.class.getMethod("hasRenderedAllSections");
+        } catch (NoSuchMethodException e) {
+            method = LevelRenderer.class.getMethod("hasRenderedAllChunks");  // before 1.20.2
+        }
+        return (boolean) method.invoke(mc.levelRenderer);
+    }
+
+    private static void showDebug(Minecraft mc, boolean show) {
+        try {
+            try {
+                Object overlay = Minecraft.class.getMethod("getDebugOverlay").invoke(mc);
+                boolean shown = (boolean) overlay.getClass().getMethod("showDebugScreen")
+                        .invoke(overlay);
+                if (shown != show) overlay.getClass().getMethod("toggleOverlay").invoke(overlay);
+            } catch (NoSuchMethodException e) {  // before 1.20.2
+                Options.class.getField("renderDebug").setBoolean(mc.options, show);
+            }
+        } catch (ReflectiveOperationException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    private static Block block(String name) {
+        return BuiltInRegistries.BLOCK.get(ResourceLocation.tryParse("minecraft:" + name));
     }
 
     private static void setUp(Minecraft mc, Job job) {
         mc.options.hideGui = !job.f3;
         mc.options.fov().set(job.fov);
-        if (job.f3 != mc.getDebugOverlay().showDebugScreen()) mc.getDebugOverlay().toggleOverlay();
+        showDebug(mc, job.f3);
         if (mc.getWindow().getWidth() != job.width || mc.getWindow().getHeight() != job.height) {
             mc.getWindow().setWindowed(job.width, job.height);
         }
@@ -194,7 +246,9 @@ public final class Capture {
         int flags = Block.UPDATE_CLIENTS | Block.UPDATE_KNOWN_SHAPE;
         Block[] others = { Blocks.DIRT_PATH, Blocks.DIRT, Blocks.SAND };
         Block solid = job.surface == null ? null
-                : BuiltInRegistries.BLOCK.get(ResourceLocation.withDefaultNamespace(job.surface));
+                : block(job.surface);
+        // renamed in 1.20.3; a missing name gives air
+        Block grassPlant = block("short_grass") != Blocks.AIR ? block("short_grass") : block("grass");
         double angle = random.nextDouble() * Math.PI * 2;
         for (int dx = -job.radius; dx <= job.radius; dx++) {
             for (int dz = -job.radius; dz <= job.radius; dz++) {
@@ -217,7 +271,7 @@ public final class Capture {
                     pos.set(job.x + dx, y, job.z + dz);
                     Block below = solid != null ? solid : Blocks.DIRT;
                     Block block = y < top ? below : y == top ? surface : Blocks.AIR;
-                    if (y == top + 1 && plant && surface == Blocks.GRASS_BLOCK) block = Blocks.SHORT_GRASS;
+                    if (y == top + 1 && plant && surface == Blocks.GRASS_BLOCK) block = grassPlant;
                     level.setBlock(pos, block.defaultBlockState(), flags);
                 }
             }
