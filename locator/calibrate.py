@@ -21,14 +21,18 @@ FOVS = (70, 90, 110, 80, 100, 60, 50, 30)
 # standing, sneaking, standing on a dirt path, one block above the ground that is read
 PLAYER_HEIGHTS = (1.62, 1.27, 1.5575, 2.62)
 GOOD_ENOUGH = 0.9  # a slightly wrong camera can score 0.85, so keep looking below this
+LOST = 0.6         # a best match below this means the grid was not found
 EDGE_SPREAD = 3.0  # degrees
 
 
-def edge_samples(gray, mask=None, count=30_000, seed=0):
+def edge_samples(gray, mask=None, count=30_000, seed=0, declutter=False):
     """Edge pixels of the lower half: coordinates (n, 2) and gradients (n, 2).
 
     The light blur removes the bias of pixel staircases towards the image axes. Far grass is
     mipmapped noise with no visible grid, which is why only the lower half is used.
+
+    declutter leaves out what confuses a picture full of plants: the area of the hand and the
+    hotbar, and edges running straight along the image axes (grass blades, HUD boxes and text).
     """
     image = cv2.GaussianBlur(gray.astype(np.float32), (0, 0), 1.0)
     gx = cv2.Scharr(image, cv2.CV_32F, 1, 0)
@@ -38,6 +42,11 @@ def edge_samples(gray, mask=None, count=30_000, seed=0):
     valid[image.shape[0] // 2:-2, 2:-2] = True
     if mask is not None:
         valid &= mask
+    if declutter:
+        valid[int(image.shape[0] * 0.88):] = False
+        valid[:, int(image.shape[1] * 0.72):] = False
+        angle = np.degrees(np.arctan2(gy, gx)) % 90
+        valid &= np.minimum(angle, 90 - angle) > 8
     if not valid.any():
         raise ValueError("no block-coloured pixels in the lower half of the picture")
     threshold = np.percentile(magnitude[valid], 80)
@@ -239,14 +248,19 @@ def estimate_camera(gray, templates, mask=None, log=lambda *_: None):
     """(params, quality 0..1), params = (pitch, yaw, fov, eye height, x, z)."""
     height, width = gray.shape
     gray = read.as_float(gray)
-    pixels, gradients = edge_samples(gray, mask)
     best, best_quality = None, 0.0
-    for tilt in tilt_candidates(pixels, gradients, width, height):
-        params, quality = _solve(gray, pixels, gradients, tilt, templates, log)
-        if quality > best_quality:
-            best, best_quality = params, quality
-        if best_quality >= GOOD_ENOUGH:
-            break
+    for declutter in (False, True):
+        if declutter:
+            if best_quality >= LOST:
+                break
+            log("  the grid did not line up; trying again without plant and HUD edges")
+        pixels, gradients = edge_samples(gray, mask, declutter=declutter)
+        for tilt in tilt_candidates(pixels, gradients, width, height):
+            params, quality = _solve(gray, pixels, gradients, tilt, templates, log)
+            if quality > best_quality:
+                best, best_quality = params, quality
+            if best_quality >= GOOD_ENOUGH:
+                break
     if best is None:
         raise ValueError("could not find the texel grid")
     return best, best_quality
