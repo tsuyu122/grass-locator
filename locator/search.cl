@@ -5,19 +5,31 @@
 // Offsets are (x, z, level, lut): the lut turns the game's number 0..15 into the appearance 0..3.
 inline uint appearance(uint number, int lut) { return (as_uint(lut) >> (2u * number)) & 3u; }
 
-inline uint number_of(int x, int y, int z) {
-    const ulong l = (ulong)(long)as_int((uint)x * 3129871u) ^ (ulong)((long)z * 116129781L) ^ (ulong)(long)y;
-    const ulong hash = l * (l * 42317861UL + 11UL);  // l*l*42317861 + l*11
-    const ulong seed = (ulong)((long)hash >> 16);
-    // Only bits 16..47 of (seed ^ 0x5DEECE66D) * 0xBB20B4600A69 + 0x40942DE6BA matter, so the
-    // cross products need just 16 bits (mul24 is much faster on GPUs).
+inline uint number_from_seed(ulong seed) {
     const uint lo = (uint)seed ^ 0xDEECE66Du;
     const uint hi = (uint)(seed >> 32) ^ 0x5u;
+#ifdef MODERN
+    // 1.21.2 on: bits 44..47 of (seed ^ 0x5DEECE66D) * 0x5DEECE66D + 0xB
+    const uint low = lo * 0xDEECE66Du;
+    const uint sum = low + 0xBu;
+    const uint high = mul_hi(lo, 0xDEECE66Du) + lo * 0x5u + hi * 0xDEECE66Du + (sum < low);
+    return (high >> 12) & 15u;
+#else
+    // Only bits 16..47 of (seed ^ 0x5DEECE66D) * 0xBB20B4600A69 + 0x40942DE6BA matter, so the
+    // cross products need just 16 bits (mul24 is much faster on GPUs).
     const uint low = lo * 0xB4600A69u;
     const uint sum = low + 0x942DE6BAu;
     const uint high = mul_hi(lo, 0xB4600A69u) + mul24(lo & 0xFFFFu, 0xBB20u)
                     + mul24(hi & 0xFFFFu, 0x0A69u) + 0x40u + (sum < low);
     return abs(as_int((sum >> 16) | (high << 16))) & 15u;
+#endif
+}
+
+inline uint number_of(int x, int y, int z) {
+    const ulong l = (ulong)(long)as_int((uint)x * 3129871u) ^ (ulong)((long)z * 116129781L)
+                    ^ (ulong)(long)y;
+    const ulong hash = l * (l * 42317861UL + 11UL);  // l*l*42317861 + l*11
+    return number_from_seed((ulong)((long)hash >> 16));
 }
 
 // Exact pass: the first `exact_count` blocks (the most reliable ones) must match. The first of
@@ -132,8 +144,8 @@ __kernel void parity(__global uint *table, const int stride, const int x0, const
     table[j * stride + i] = word;
 }
 
-// Netherrack's parity depends on the third bit of |number|, which needs the whole number.
-__kernel void parity_netherrack(__global uint *table, const int stride, const int x0, const int z0,
+// Netherrack, and every block since 1.21.2, need bit 2 of the number, which takes the whole seed.
+__kernel void parity_bit2(__global uint *table, const int stride, const int x0, const int z0,
                                 const int base_y) {
     const int i = get_global_id(0), j = get_global_id(1);
     const ulong column = (ulong)(long)as_int((uint)(x0 + i) * 3129871u)
@@ -144,13 +156,7 @@ __kernel void parity_netherrack(__global uint *table, const int stride, const in
     const uint low = (uint)column & 31u;
     uint word = 0;
     for (uint d = 0; d < 32; d++) {
-        const ulong seed = (ulong)((long)hash >> 16);
-        const uint lo = (uint)seed ^ 0xDEECE66Du;
-        const uint hi = (uint)(seed >> 32) ^ 0x5u;
-        const uint sum = lo * 0xB4600A69u + 0x942DE6BAu;
-        const uint high = mul_hi(lo, 0xB4600A69u) + mul24(lo & 0xFFFFu, 0xBB20u)
-                        + mul24(hi & 0xFFFFu, 0x0A69u) + 0x40u + (sum < 0x942DE6BAu);
-        word |= (abs(as_int((sum >> 16) | (high << 16))) >> 2 & 1u) << (d ^ low);
+        word |= (number_from_seed((ulong)((long)hash >> 16)) >> 2 & 1u) << (d ^ low);
         hash += delta;
         delta += 2UL * 42317861UL;
     }

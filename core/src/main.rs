@@ -1,11 +1,13 @@
-//! Block-top texture rotation (Java 1.13-1.21.1) and CPU search for the position that explains a
+//! Block variant pick (Java 1.13 onwards) and CPU search for the position that explains a
 //! pattern read from a screenshot. Fallback for machines without an OpenCL GPU.
 //!
 //! Algorithm reference: CoordsFinder (MIT), https://github.com/earmarks/CoordsFinder
 //!
 //! Usage:
-//!   grass-core predict < positions.txt        (lines "x y z" -> the game's number 0..15)
-//!   grass-core search obs.txt [--x A B] [--y A B] [--z A B] [--threads N] [--limit P] [--top K]
+//!   grass-core predict [--modern] < positions.txt   (lines "x y z" -> the game's number 0..15)
+//!   grass-core search obs.txt [--x A B] [--y A B] [--z A B] [--threads N] [--limit P] [--top K] [--modern]
+//!
+//! --modern selects the pick of 1.21.2 and later.
 //!
 //! obs.txt has one line per block read: "dx dy dz lut p0 ... p15". lut holds 16 two-bit fields
 //! that turn the game's number into the block's appearance k; p[4t + k] is the penalty (integer
@@ -17,13 +19,18 @@ use std::sync::atomic::{AtomicI32, AtomicU32, Ordering};
 use std::sync::Mutex;
 
 #[inline(always)]
-fn number(x: i32, y: i32, z: i32) -> u32 {
+fn number(x: i32, y: i32, z: i32, modern: bool) -> u32 {
     let l = (x.wrapping_mul(3129871) as i64) ^ (z as i64).wrapping_mul(116129781) ^ (y as i64);
     let l = l
         .wrapping_mul(l)
         .wrapping_mul(42317861)
         .wrapping_add(l.wrapping_mul(11));
     let seed = (l >> 16) as u64;
+    if modern {
+        // Random(seed).nextInt(16): the top bits of the first step
+        let state = (seed ^ 0x5DEECE66D).wrapping_mul(0x5DEECE66D).wrapping_add(0xB);
+        return (state >> 44) as u32 & 15;
+    }
     // java.util.Random(seed).nextLong() truncated to int is its second next(32).
     let state = (seed ^ 0x5DEECE66D)
         .wrapping_mul(0xBB20B4600A69)
@@ -70,7 +77,14 @@ struct Result_ {
     under_limit: u64,
 }
 
-fn search(obs: &[Obs], range: &Range, threads: usize, limit: u32, top: usize) -> Result_ {
+fn search(
+    obs: &[Obs],
+    range: &Range,
+    threads: usize,
+    limit: u32,
+    top: usize,
+    modern: bool,
+) -> Result_ {
     let oriented: Vec<Vec<Obs>> = (0..4)
         .map(|t| obs.iter().map(|o| orient(o, t)).collect())
         .collect();
@@ -93,7 +107,7 @@ fn search(obs: &[Obs], range: &Range, threads: usize, limit: u32, top: usize) ->
                             for y in range.y.0..=range.y.1 {
                                 let mut penalty = 0;
                                 for o in list {
-                                    let n = number(x + o.dx, y + o.dy, z + o.dz);
+                                    let n = number(x + o.dx, y + o.dy, z + o.dz, modern);
                                     penalty += o.pen[turns][(o.lut >> (2 * n) & 3) as usize];
                                     if penalty > max {
                                         break;
@@ -132,10 +146,11 @@ fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     match args.first().map(String::as_str) {
         Some("predict") => {
+            let modern = args.iter().any(|a| a == "--modern");
             let mut out = std::io::BufWriter::new(std::io::stdout().lock());
             for line in std::io::stdin().lock().lines() {
                 let v = numbers(&line.unwrap());
-                writeln!(out, "{}", number(v[0] as i32, v[1] as i32, v[2] as i32)).unwrap();
+                writeln!(out, "{}", number(v[0] as i32, v[1] as i32, v[2] as i32, modern)).unwrap();
             }
         }
         Some("search") => {
@@ -159,6 +174,7 @@ fn main() {
             let mut threads = std::thread::available_parallelism().map_or(1, |n| n.get());
             let mut limit = 0;
             let mut top = 5;
+            let mut modern = false;
             let mut rest = args[2..].iter();
             while let Some(flag) = rest.next() {
                 let mut next = || -> i64 { rest.next().expect("missing value").parse().unwrap() };
@@ -169,11 +185,12 @@ fn main() {
                     "--threads" => threads = next() as usize,
                     "--limit" => limit = next() as u32,
                     "--top" => top = next() as usize,
+                    "--modern" => modern = true,
                     other => panic!("unknown option: {other}"),
                 }
             }
 
-            let result = search(&obs, &range, threads, limit, top);
+            let result = search(&obs, &range, threads, limit, top, modern);
             for h in &result.hits {
                 println!("hit {} {} {} {} {}", h.penalty, h.x, h.y, h.z, h.turns);
             }
@@ -193,15 +210,17 @@ mod tests {
     #[test]
     fn finds_a_synthetic_pattern_in_every_orientation() {
         let origin = (1234, 70, -5678);
-        for turns in 0..4 {
+        for (turns, modern) in (0..4).flat_map(|t| [(t, false), (t, true)]) {
             // The pattern as the reader would see it: its frame turned `turns` times from the world.
-            let lut = 0xE4E4_E4E4u32; // appearance = number % 4, turned textures
+            // turned textures: appearance = number % 4, or number >> 2 since 1.21.2
+            let lut = if modern { 0xFFAA_5500u32 } else { 0xE4E4_E4E4u32 };
             let obs: Vec<Obs> = (0..36)
                 .map(|n| {
                     let (dx, dz) = (n % 6 - 3, n / 6 - 3);
                     let flat = Obs { dx, dy: 0, dz, lut, pen: [[0; 4]; 4] };
                     let world = orient(&flat, turns);
-                    let k = number(origin.0 + world.dx, origin.1, origin.2 + world.dz) as usize % 4;
+                    let n = number(origin.0 + world.dx, origin.1, origin.2 + world.dz, modern);
+                    let k = (lut >> (2 * n) & 3) as usize;
                     let seen = (k + 4 - turns) % 4;
                     let pen = std::array::from_fn(|t| {
                         std::array::from_fn(|k| if (k + 4 - t) % 4 == seen { 0 } else { 10 })
@@ -210,7 +229,7 @@ mod tests {
                 })
                 .collect();
             let range = Range { x: (1000, 1500), y: (60, 80), z: (-6000, -5500) };
-            let result = search(&obs, &range, 4, 30, 3);
+            let result = search(&obs, &range, 4, 30, 3, modern);
             assert_eq!(result.under_limit, 1);
             let hit = result.hits[0];
             assert_eq!((hit.x, hit.y, hit.z, hit.turns), (origin.0, origin.1, origin.2, turns));

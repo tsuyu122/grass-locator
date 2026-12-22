@@ -20,16 +20,23 @@ def main():
         for position, rotation in data["rotations"].items():
             expected[(data["version"], position)] = rotation
             surfaces[(data["version"], position)] = data["surfaces"][position]
-    keys = list(expected)
-    text = "".join("%d %d %d\n" % position for _, position in keys)
-    output = subprocess.run([str(pipeline.CORE), "predict"], input=text, capture_output=True,
-                            text=True, check=True).stdout.split()
-    def drawn(surface, number):
-        spec = textures.SURFACES[surface]
-        return spec.orientations[spec.lut[number]]
+    keys, output = [], []
+    for version in sorted({version for version, _ in expected}):
+        part = [key for key in expected if key[0] == version]
+        text = "".join("%d %d %d\n" % position for _, position in part)
+        command = [str(pipeline.CORE), "predict"]
+        if textures.is_modern(version):
+            command.append("--modern")
+        output += subprocess.run(command, input=text, capture_output=True, text=True,
+                                 check=True).stdout.split()
+        keys += part
+
+    def drawn(key, number):
+        surface = surfaces[key]
+        return textures.SURFACES[surface].orientations[textures.lut(surface, key[0])[number]]
 
     wrong = Counter(surfaces[k] for k, got in zip(keys, output)
-                    if expected[k] != drawn(surfaces[k], int(got)))
+                    if expected[k] != drawn(k, int(got)))
     totals = Counter(surfaces.values())
     versions = ", ".join(sorted({version for version, _ in keys}))
     for name, total in totals.items():

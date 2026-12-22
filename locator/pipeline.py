@@ -32,10 +32,15 @@ class Reading:
     penalties: np.ndarray   # (n, 4, 4): block, turns from reader frame to world, appearance
     surfaces: list          # surface name of each observation
     reference: np.ndarray   # block column under the camera; the search returns its position
+    version: str = "1.21.1"
+
+    @property
+    def modern(self):
+        return textures.is_modern(self.version)
 
     @property
     def luts(self):
-        return np.array([textures.packed_lut(s) for s in self.surfaces], np.uint32)
+        return np.array([textures.packed_lut(s, self.version) for s in self.surfaces], np.uint32)
 
 
 def grass_mask(bgr):
@@ -152,7 +157,7 @@ def read_image(bgr, version="1.21.1", params=None, corners=None, log=lambda *_: 
                         for x, z, level, _, _ in blocks], int).reshape(-1, 3)
     penalties = np.array([p for _, _, _, p, _ in blocks], int).reshape(-1, 4, 4)
     return Reading(np.asarray(params), quality, offsets, penalties,
-                   [surface for *_, surface in blocks], reference)
+                   [surface for *_, surface in blocks], reference, version)
 
 
 def search_cpu(reading, x, y, z, core=CORE, top=3):
@@ -169,7 +174,7 @@ def search_cpu(reading, x, y, z, core=CORE, top=3):
         output = subprocess.run(
             [str(core), "search", str(observations), "--x", str(x[0]), str(x[1]),
              "--y", str(y[0]), str(y[1]), "--z", str(z[0]), str(z[1]),
-             "--limit", str(limit), "--top", str(top)],
+             "--limit", str(limit), "--top", str(top)] + (["--modern"] if reading.modern else []),
             capture_output=True, text=True, check=True).stdout.split("\n")
     hits, count = [], 0
     for line in output:
@@ -231,8 +236,8 @@ def agreement(reading, hit):
     for (dx, dz, level), penalties, surface in zip(reading.offsets, reading.penalties,
                                                    reading.surfaces):
         wx, wz = rotate(int(dx), int(dz), hit["turns"])
-        number = variant(hit["x"] + wx, hit["y"] + int(level), hit["z"] + wz)
-        agree += penalties[hit["turns"], textures.SURFACES[surface].lut[number]] == 0
+        number = variant(hit["x"] + wx, hit["y"] + int(level), hit["z"] + wz, reading.modern)
+        agree += penalties[hit["turns"], textures.lut(surface, reading.version)[number]] == 0
     return float(agree / max(len(reading.offsets), 1))
 
 

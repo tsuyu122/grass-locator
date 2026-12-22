@@ -36,7 +36,8 @@ def fake_top(surface="grass", version="1.21.1"):
         60, 200, (16, 16)).astype(np.float32)
 
 
-def render(surface="grass", colour_of=(0.3, 1.0, 0.5), width=960, height=540):
+def render(surface="grass", colour_of=(0.3, 1.0, 0.5), width=960, height=540,
+           version="1.21.1"):
     """Ray-cast a flat ground of one block following the game's algorithm."""
     camera = Camera.from_params(CAMERA, width, height)
     right, up, forward = camera.basis()
@@ -50,7 +51,9 @@ def render(surface="grass", colour_of=(0.3, 1.0, 0.5), width=960, height=540):
     z = np.where(visible, ground[..., 2], 0.0)
     cell_x, cell_z = np.floor(x).astype(int), np.floor(z).astype(int)
     spec = textures.SURFACES[surface]
-    shown = {cell: spec.lut[variant(ORIGIN[0] + cell[0], ORIGIN[1], ORIGIN[2] + cell[1])]
+    shown = {cell: textures.lut(surface, version)[variant(
+                 ORIGIN[0] + cell[0], ORIGIN[1], ORIGIN[2] + cell[1],
+                 textures.is_modern(version))]
              for cell in set(zip(cell_x.ravel().tolist(), cell_z.ravel().tolist()))}
     k = np.vectorize(lambda a, b: shown[(a, b)])(cell_x, cell_z)
     pictures = np.stack([textures.oriented(fake_top(surface), code) for code in spec.orientations])
@@ -96,7 +99,8 @@ class PipelineTest(unittest.TestCase):
             self.check_position(reading, hits[0])
         if gpu.available():
             hits, *_ = gpu.search(reading.offsets, reading.penalties, [2000], [(62, 90)], exact=12,
-                                  slack=20, rate=0.2, luts=reading.luts)
+                                  slack=20, rate=0.2, luts=reading.luts,
+                                  modern=reading.modern)
             self.check_position(reading, hits[0])
         self.assertTrue(pipeline.CORE.exists() or gpu.available(), "no search backend")
 
@@ -124,6 +128,13 @@ class PipelineTest(unittest.TestCase):
         reading = pipeline.read_image(render("netherrack", (0.35, 0.35, 1.0)))
         self.assertEqual(set(reading.surfaces), {"netherrack"})
         self.check_search(reading)
+
+    def test_1_21_2_variant_pick(self):
+        for surface, colour in (("grass", (0.3, 1.0, 0.5)), ("netherrack", (0.35, 0.35, 1.0))):
+            picture = render(surface, colour, version="1.21.4")
+            reading = pipeline.read_image(picture, "1.21.4")
+            self.assertTrue(reading.modern)
+            self.check_search(reading)
 
     def test_manual_corners(self):
         camera = Camera.from_params(CAMERA, self.picture.shape[1], self.picture.shape[0])

@@ -1,4 +1,4 @@
-"""Find where a Minecraft screenshot was taken (Java Edition 1.13 to 1.21.1).
+"""Find where a Minecraft screenshot was taken (Java Edition 1.13 onwards).
 
     grass-locator screenshot.png
     grass-locator screenshot.png --version 1.20.1 --radius 30000 --y 60 90
@@ -57,7 +57,7 @@ def search_gpu(reading, rings, bands, space):
         say(f"{name} search on {gpu.device_name()}...")
         hits, under, tested, seconds = gpu.search(reading.offsets, reading.penalties, radii, bands,
                                                   stop=stop, progress=progress, **settings,
-                                                  luts=reading.luts,
+                                                  luts=reading.luts, modern=reading.modern,
                                                   enough=lambda found: pipeline.confident(
                                                       reading, found, space))
         say(f"   {tested / 1e9:.1f} billion positions in {seconds:.1f} s, {under} candidates")
@@ -159,8 +159,9 @@ def main(argv=None):
     if not pipeline.confident(reading, hits, space):
         sys.exit("FAILED: no position explains the blocks well enough. Either it is outside the "
                  f"searched area (|x|, |z| <= {args.radius}, see --radius and --y), the "
-                 f"screenshot is not from {version} or a version that draws blocks the same way "
-                 "(1.13 to 1.21.1, no resource pack), or the picture was misread.")
+                 f"screenshot is not from {version} (versions before 1.21.2 and from 1.21.2 on draw "
+                 "blocks differently, see --version), a resource pack is in use, or the picture "
+                 "was misread.")
     best = hits[0]
     position, yaw, pitch = pipeline.camera_in_world(reading, best)
     share = pipeline.agreement(reading, best)

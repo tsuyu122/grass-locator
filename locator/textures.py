@@ -2,12 +2,13 @@
 
 Textures are extracted at run time from your own Minecraft jar: Mojang's art is never stored here.
 
-The game picks a model variant with a number derived from x, y, z (0..15, see rotation.py). For a
-given block the top face then shows one of four appearances, k. `orientation` codes describe how
+The game picks a model variant with a number derived from x, y, z (0..15, see rotation.py; how it
+is derived changed in 1.21.2). For a given block the top face then shows one of four appearances, k. `orientation` codes describe how
 the texture is drawn: 0..3 turned that many times 90 degrees clockwise, 4..7 the same after
 mirroring it left to right.
 """
 import os
+import re
 import zipfile
 from dataclasses import dataclass
 from functools import lru_cache
@@ -17,6 +18,7 @@ import cv2
 import numpy as np
 
 FOLDER = "assets/minecraft/textures/block/"
+MODERN = (1, 21, 2)  # first version with the new variant pick
 
 TURNED = (0, 1, 2, 3)    # grass and friends: four rotations
 MIRRORED = (0, 4, 2, 6)  # stone: normal, mirrored, half turn, mirrored half turn
@@ -30,7 +32,7 @@ class Surface:
     files: tuple                  # texture names, newest first
     drop: float = 0.0             # how far below the block grid the top face sits
     orientations: tuple = TURNED  # appearance k -> orientation code
-    lut: tuple = EVERY_FOURTH     # game number 0..15 -> appearance k
+    lut: tuple = EVERY_FOURTH     # game number 0..15 -> appearance k, before 1.21.2
     since: tuple = (1, 13)        # first version that turns it
 
 
@@ -69,16 +71,22 @@ def version_key(version):
     return tuple(int(p) for p in parts) if all(p.isdigit() for p in parts) else ()
 
 
+def is_modern(version):
+    """True from 1.21.2 on. Names such as "26.4-rc-1" count by their leading numbers."""
+    match = re.match(r"\d+(\.\d+)+", version)
+    return bool(match) and version_key(match.group()) >= MODERN
+
+
 def default_version():
     """1.21.1 if installed, else the newest supported version that is."""
     folder = minecraft_dir() / "versions"
     installed = [p.name for p in folder.glob("*") if (p / f"{p.name}.jar").exists()]
-    supported = [v for v in installed if (1, 13) <= version_key(v) <= (1, 21, 1)]
+    supported = [v for v in installed if version_key(v) >= (1, 13)]
     if "1.21.1" in supported:
         return "1.21.1"
     if not supported:
         raise FileNotFoundError(
-            f"no Minecraft 1.13 to 1.21.1 found in {folder}. Run one once, or set MINECRAFT_DIR.")
+            f"no Minecraft 1.13 or newer found in {folder}. Run one once, or set MINECRAFT_DIR.")
     return max(supported, key=version_key)
 
 
@@ -143,6 +151,14 @@ def calibration_templates(group="ground", version="1.21.1"):
     return np.concatenate([appearances(name, version)[0] for name in names])
 
 
-def packed_lut(surface):
+def lut(surface, version="1.21.1"):
+    """Appearance for each of the game's numbers 0..15 in that version."""
+    table = SURFACES[surface].lut
+    if is_modern(version) and table == EVERY_FOURTH:
+        return tuple(number >> 2 for number in range(16))  # nextInt(4) keeps the top two bits
+    return table  # netherrack has 16 variants: its number is the variant itself
+
+
+def packed_lut(surface, version="1.21.1"):
     """The lut as 16 two-bit fields of one 32-bit word."""
-    return sum(k << (2 * v) for v, k in enumerate(SURFACES[surface].lut))
+    return sum(k << (2 * number) for number, k in enumerate(lut(surface, version)))

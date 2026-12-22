@@ -12,16 +12,23 @@ FILTER_MINIMUM = 12   # with fewer blocks on one level the exact pass is used in
 
 
 @lru_cache(maxsize=1)
-def _device():
+def _context():
     devices = [d for p in cl.get_platforms() for d in p.get_devices(cl.device_type.GPU)]
     if not devices:
         raise RuntimeError("no OpenCL GPU")
     device = max(devices, key=lambda d: d.max_compute_units)
     context = cl.Context([device])
+    return device, context, cl.CommandQueue(context)
+
+
+@lru_cache(maxsize=2)
+def _device(modern=False):
+    """Device, context, queue and the kernels for one of the two variant picks."""
+    device, context, queue = _context()
     source = (Path(__file__).parent / "search.cl").read_text(encoding="utf-8")
-    program = cl.Program(context, source).build()
-    kernels = {name: cl.Kernel(program, name) for name in ("search", "exact", "parity", "parity_netherrack", "match")}
-    return device, context, cl.CommandQueue(context), kernels
+    program = cl.Program(context, source).build(options=["-DMODERN"] if modern else [])
+    names = ("search", "exact", "parity", "parity_bit2", "match")
+    return device, context, queue, {name: cl.Kernel(program, name) for name in names}
 
 
 def available():
@@ -64,7 +71,7 @@ def _parity_kernel(lut):
     if parities == [v & 1 for v in range(16)]:
         return "parity"
     if parities == [(v >> 2) & 1 for v in range(16)]:
-        return "parity_netherrack"
+        return "parity_bit2"
     return None
 
 class Searcher:
@@ -77,8 +84,9 @@ class Searcher:
     exact pass.
     """
 
-    def __init__(self, offsets, penalties, slack=80, rate=0.35, exact=0, luts=None):
-        _, self.context, self.queue, kernels = _device()
+    def __init__(self, offsets, penalties, slack=80, rate=0.35, exact=0, luts=None,
+                 modern=False):
+        _, self.context, self.queue, kernels = _device(modern)
         offsets = np.array(offsets, np.int32)
         self.count = len(offsets)
         luts = (np.full(self.count, EVERY_FOURTH, np.uint32) if luts is None
@@ -179,14 +187,14 @@ def tiles(radius, inner, side, center=(0, 0)):
 
 
 def search(offsets, penalties, rings, y_bands, slack=80, rate=0.35, exact=0, stop=None,
-           progress=None, center=(0, 0), top=8, enough=None, luts=None):
+           progress=None, center=(0, 0), top=8, enough=None, luts=None, modern=False):
     """Sweep the rings of radius `rings` over each height band.
 
     `stop(best_hit)` ends the search when it returns True (checked after each tile), and
     `enough(best_hits)` when it returns True after a whole ring has been swept.
     Returns (best hits, total under the limit, candidates tested, seconds).
     """
-    searcher = Searcher(offsets, penalties, slack, rate, exact, luts)
+    searcher = Searcher(offsets, penalties, slack, rate, exact, luts, modern)
     best, under, tested, inner = [], 0, 0, 0
     start = last = time.time()
     speed = 2e11 if searcher.table else 2e10  # candidates/s, corrected after the first tile
