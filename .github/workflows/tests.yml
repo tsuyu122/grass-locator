@@ -22,6 +22,9 @@ jobs:
       - run: cargo test --release --manifest-path core/Cargo.toml
       - run: cargo build --release --manifest-path core/Cargo.toml
       - run: python -m unittest discover -v tests
+      # what someone installing the package gets
+      - run: pip install ".[gui]"
+      - run: grass-locator --help
 
   opencl:
     # The same search kernels on other OpenCL implementations than the one used in development.

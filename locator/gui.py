@@ -13,12 +13,24 @@ import tkinter as tk
 from pathlib import Path
 from tkinter import filedialog, ttk
 
-VERSIONS = ("auto", "1.21.1", "1.20.1", "1.19.4", "1.18.2", "1.16.5", "1.15.2", "1.14.4", "1.13.2")
+from . import textures
+
 BLOCKS = ("auto", "ground", "stone", "netherrack")
 PICTURES = [("Screenshots", "*.png *.jpg *.jpeg *.webp *.bmp"), ("All files", "*.*")]
 
 
-def command(path, version="auto", blocks="auto", radius="100000"):
+def versions():
+    """"auto" and the supported versions installed here, newest first."""
+    try:
+        folder = textures.minecraft_dir() / "versions"
+        found = [p.name for p in folder.glob("*") if (p / f"{p.name}.jar").exists()]
+    except (OSError, KeyError):
+        found = []
+    supported = [v for v in found if textures.version_key(v) >= (1, 13)]
+    return ("auto", *sorted(supported, key=textures.version_key, reverse=True))
+
+
+def command(path, version="auto", blocks="auto", radius="100000", y=("", "")):
     """The command line run for a picture."""
     args = [sys.executable, "-u", "-m", "locator.cli", str(path)]
     if version != "auto":
@@ -27,6 +39,10 @@ def command(path, version="auto", blocks="auto", radius="100000"):
         args += ["--blocks", blocks]
     if str(radius).strip():
         args += ["--radius", str(int(radius))]
+    low, high = (str(v).strip() for v in y)
+    if low or high:
+        # one height alone means exactly that height
+        args += ["--y", str(int(low or high)), str(int(high or low))]
     return args
 
 
@@ -34,18 +50,23 @@ class Window:
     def __init__(self, root):
         self.root, self.lines, self.process = root, queue.Queue(), None
         root.title("grass-locator")
-        root.geometry("760x460")
+        root.geometry("900x460")
         bar = ttk.Frame(root, padding=8)
         bar.pack(fill="x")
         ttk.Button(bar, text="Open screenshot...", command=self.open).pack(side="left")
         ttk.Button(bar, text="Paste (Ctrl+V)", command=self.paste).pack(side="left", padx=6)
         self.stop = ttk.Button(bar, text="Stop", command=self.cancel, state="disabled")
         self.stop.pack(side="left")
-        self.version = self.option(bar, "Version", VERSIONS)
+        self.version = self.option(bar, "Version", versions())
         self.blocks = self.option(bar, "Ground", BLOCKS)
         self.radius = tk.StringVar(value="100000")
         ttk.Entry(bar, textvariable=self.radius, width=9).pack(side="right")
         ttk.Label(bar, text="Radius").pack(side="right", padx=(8, 4))
+        self.y_high, self.y_low = tk.StringVar(), tk.StringVar()
+        ttk.Entry(bar, textvariable=self.y_high, width=4).pack(side="right")
+        ttk.Label(bar, text="to").pack(side="right", padx=2)
+        ttk.Entry(bar, textvariable=self.y_low, width=4).pack(side="right")
+        ttk.Label(bar, text="Y").pack(side="right", padx=(8, 4))
         self.text = tk.Text(root, wrap="word", font=("Consolas", 10), state="disabled")
         self.text.pack(fill="both", expand=True, padx=8, pady=(0, 8))
         root.bind("<Control-v>", lambda _: self.paste())
@@ -99,9 +120,10 @@ class Window:
     def run(self, path):
         self.cancel()
         try:
-            args = command(path, self.version.get(), self.blocks.get(), self.radius.get())
+            args = command(path, self.version.get(), self.blocks.get(), self.radius.get(),
+                           (self.y_low.get(), self.y_high.get()))
         except ValueError:
-            self.write("Radius must be a whole number.\n")
+            self.write("Radius and Y must be whole numbers.\n")
             return
         self.write(f"{path}\n", clear=True)
         flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)

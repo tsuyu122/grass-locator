@@ -7,6 +7,7 @@
 `python locate.py` does the same from a clone of the repository.
 """
 import argparse
+import dataclasses
 import sys
 
 import cv2
@@ -76,6 +77,38 @@ def search_cpu(reading, radius, bands):
     return hits
 
 
+def other_algorithm(reading):
+    """The same reading under the variant pick on the other side of 1.21.2."""
+    return dataclasses.replace(reading, version="1.21.1" if reading.modern else "1.21.2")
+
+
+def locate(reading, args, group):
+    """(hits, space) under the reading's version."""
+    rings = [r for r in RINGS if r < args.radius] + [args.radius]
+    bands = [tuple(args.y)] if args.y else height_bands(group, reading.version, reading.surfaces)
+    space = pipeline.candidates(args.radius, sum(b - a + 1 for a, b in bands))
+    if pipeline.expected_false(reading, 0, space) > 0.01:
+        sys.exit(f"FAILED: {too_few_blocks(reading)}")
+    if args.cpu or not gpu.available():
+        return search_cpu(reading, args.radius, bands), space
+    return search_gpu(reading, rings, bands, space), space
+
+
+def check(parser, args):
+    """Reject values that would make the search meaningless."""
+    if args.radius < 1 or args.radius > 30_000_000:
+        parser.error("--radius must be between 1 and 30000000")
+    if args.y and not -64 <= args.y[0] <= args.y[1] <= 319:
+        parser.error("--y needs MIN <= MAX, both between -64 and 319")
+    if args.corners:
+        try:
+            args.corners = [tuple(float(v) for v in c.split(",")) for c in args.corners]
+        except ValueError:
+            args.corners = [()]
+        if any(len(c) != 2 for c in args.corners):
+            parser.error("--corners needs four points written as X,Y")
+
+
 def too_few_blocks(reading):
     """Why a reading cannot single out a position, in words the user can act on."""
     lines = [f"only {len(reading.offsets)} blocks could be read, not enough to single out one "
@@ -116,15 +149,15 @@ def parse(argv):
                              "netherrack coordinates are Nether coordinates")
     parser.add_argument("--cpu", action="store_true", help="search on the CPU")
     parser.add_argument("--verbose", action="store_true", help="show each calibration attempt")
-    return parser.parse_args(argv)
+    args = parser.parse_args(argv)
+    check(parser, args)
+    return args
 
 
 def main(argv=None):
     args = parse(argv)
     image = load_image(args.image)
-    corners = None
-    if args.corners:
-        corners = [tuple(float(v) for v in c.split(",")) for c in args.corners]
+    corners = args.corners
     top, bottom = pipeline.window_crop(image)
     if (top, bottom) != (0, len(image)):
         say(f"cropped window borders: rows {top}..{bottom}")
@@ -147,22 +180,20 @@ def main(argv=None):
     say(f"legible blocks: {len(reading.offsets)} "
         f"({', '.join(f'{n} {name}' for name, n in kinds.items())})")
 
-    rings = [r for r in RINGS if r < args.radius] + [args.radius]
-    bands = [tuple(args.y)] if args.y else height_bands(group, version, reading.surfaces)
-    space = pipeline.candidates(args.radius, sum(b - a + 1 for a, b in bands))
-    if pipeline.expected_false(reading, 0, space) > 0.01:
-        sys.exit(f"FAILED: {too_few_blocks(reading)}")
-
-    if args.cpu or not gpu.available():
-        hits = search_cpu(reading, args.radius, bands)
-    else:
-        hits = search_gpu(reading, rings, bands, space)
+    hits, space = locate(reading, args, group)
     if not pipeline.confident(reading, hits, space):
-        sys.exit("FAILED: no position explains the blocks well enough. Either it is outside the "
-                 f"searched area (|x|, |z| <= {args.radius}, see --radius and --y), the "
-                 f"screenshot is not from {version} (versions before 1.21.2 and from 1.21.2 on draw "
-                 "blocks differently, see --version), a resource pack is in use, or the picture "
-                 "was misread.")
+        # a wrong --version looks exactly like a position that is not there
+        swapped = other_algorithm(reading)
+        side = "1.21.2 or newer" if swapped.modern else "older than 1.21.2"
+        say(f"nothing with {version}; trying the block algorithm of versions {side}...")
+        hits, space = locate(swapped, args, group)
+        if not pipeline.confident(swapped, hits, space):
+            sys.exit("FAILED: no position explains the blocks well enough, with either block "
+                     "algorithm. Either it is outside the searched area (|x|, |z| <= "
+                     f"{args.radius}, see --radius and --y), a resource pack is in use, or the "
+                     "picture was misread.")
+        say(f"the screenshot is from a version {side}, not from {version}")
+        reading = swapped
     best = hits[0]
     position, yaw, pitch = pipeline.camera_in_world(reading, best)
     share = pipeline.agreement(reading, best)

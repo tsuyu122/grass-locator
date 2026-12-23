@@ -102,7 +102,8 @@ For an installed package, point `GRASS_CORE` to the built `grass-core` program.
 Set `MINECRAFT_DIR` if your game is not in the default folder.
 
 `--version` matters in one way above all: **1.21.2 changed how the variant is picked**, so a
-screenshot read with the other side of that line is not found.
+screenshot read with the other side of that line is not found at first. The command then tries
+the other algorithm on its own, which makes such a search take about twice as long.
 
 The exit code is 0 for a `FOUND` answer, 2 for an `APPROXIMATE` one (the position explains too few
 of the blocks to be trusted to the block) and 1 when there is no answer.

@@ -2,8 +2,11 @@
 
     python -m unittest discover tests
 """
+import contextlib
+import io
 import os
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -89,6 +92,16 @@ class VersionTest(unittest.TestCase):
         self.assertEqual(cli.height_bands("stone", "1.16.5", ["bedrock"] * 20)[0], (0, 4))
 
 
+class InputTest(unittest.TestCase):
+    def test_nonsense_values_are_refused(self):
+        for extra in (["--y", "80", "62"], ["--radius", "-5"], ["--radius", "0"],
+                      ["--corners", "1,2", "3,4", "5,6", "7"]):
+            with self.subTest(extra=extra), contextlib.redirect_stderr(io.StringIO()):
+                with self.assertRaises(SystemExit) as caught:
+                    cli.parse(["shot.png", *extra])
+                self.assertEqual(caught.exception.code, 2)
+
+
 class PipelineTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -144,6 +157,18 @@ class PipelineTest(unittest.TestCase):
             reading = pipeline.read_image(picture, "1.21.4")
             self.assertTrue(reading.modern)
             self.check_search(reading)
+
+    def test_a_wrong_version_is_found_with_the_other_algorithm(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "shot.png"
+            cv2.imwrite(str(path), render(version="1.21.4"))
+            output = io.StringIO()
+            with contextlib.redirect_stdout(output):
+                cli.main([str(path), "--version", "1.21.1", "--radius", "1500",
+                          "--y", str(ORIGIN[1]), str(ORIGIN[1])])
+        self.assertIn("trying the block algorithm", output.getvalue())
+        self.assertIn(f"block under the camera: {ORIGIN[0]} {ORIGIN[1]} {ORIGIN[2]}",
+                      output.getvalue())
 
     def test_manual_corners(self):
         camera = Camera.from_params(CAMERA, self.picture.shape[1], self.picture.shape[0])
