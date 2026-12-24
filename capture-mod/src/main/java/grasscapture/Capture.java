@@ -73,6 +73,9 @@ public final class Capture {
         int width = 1280, height = 720;
         int time = 6000;
         boolean f3;
+        boolean hud;          // what a player sees: hotbar, crosshair and an item in hand
+        String item;          // held in the main hand when hud is set
+        int mobs;             // farm animals standing around on the platform
     }
 
     private static final class Plan {
@@ -136,7 +139,10 @@ public final class Capture {
                 Job job = plan.jobs.get(index);
                 if (!built) {
                     MinecraftServer server = mc.getSingleplayerServer();
-                    server.submit(() -> build(server.overworld(), job)).join();
+                    server.submit(() -> {
+                        build(server.overworld(), job);
+                        spawnMobs(server.overworld(), job);
+                    }).join();
                     built = true;
                     wait = 40;
                     return;
@@ -278,7 +284,7 @@ public final class Capture {
     }
 
     private static void setUp(Minecraft mc, Job job) {
-        mc.options.hideGui = !job.f3;
+        mc.options.hideGui = !job.f3 && !job.hud;
         mc.options.fov().set(job.fov);
         showDebug(mc, job.f3);
         if (mc.getWindow().getWidth() != job.width || mc.getWindow().getHeight() != job.height) {
@@ -293,11 +299,39 @@ public final class Capture {
             level.getGameRules().getRule(GameRules.RULE_DOMOBSPAWNING).set(false, server);
             level.setDayTime(job.time);
             ServerPlayer player = server.getPlayerList().getPlayers().get(0);
-            player.setGameMode(GameType.SPECTATOR);
+            // spectators have neither a hotbar nor a hand
+            player.setGameMode(job.hud ? GameType.CREATIVE : GameType.SPECTATOR);
+            player.getAbilities().flying = true;
+            player.onUpdateAbilities();
+            player.getInventory().clearContent();
+            if (job.hud && job.item != null) {
+                run(server, "item replace entity @p weapon.mainhand with minecraft:" + job.item);
+                player.getInventory().selected = 0;
+            }
+            run(server, "kill @e[type=!minecraft:player]");
             double feet = job.y + 1 + job.camHeight - player.getEyeHeight();
             player.connection.teleport(job.x + job.camX, feet, job.z + job.camZ, job.yaw,
                     job.pitch);
         }).join();
+    }
+
+    private static void run(MinecraftServer server, String command) {
+        server.getCommands().performPrefixedCommand(
+                server.createCommandSourceStack().withSuppressedOutput(), command);
+    }
+
+    /** Animals without AI on the blocks around the camera, hiding some of the ground. */
+    private static void spawnMobs(ServerLevel level, Job job) {
+        Random random = new Random(job.sceneSeed ^ 0x5eed);
+        String[] kinds = { "cow", "sheep", "pig", "chicken" };
+        for (int n = 0; n < job.mobs; n++) {
+            run(level.getServer(), String.format(java.util.Locale.ROOT,
+                    "summon minecraft:%s %.2f %d %.2f {NoAI:1b,Rotation:[%.1ff,0f]}",
+                    kinds[random.nextInt(kinds.length)],
+                    job.x + job.camX + random.nextDouble() * 12 - 6, job.y + 2,
+                    job.z + job.camZ + random.nextDouble() * 12 - 6,
+                    random.nextDouble() * 360));
+        }
     }
 
     private static void build(ServerLevel level, Job job) {

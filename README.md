@@ -34,7 +34,8 @@ trillions.
 3. **Search**: try every position and orientation on the GPU.
 4. **Decide**: answer only if it is very unlikely that another position fits as well by chance.
 
-There is no machine learning in it: the textures and the algorithm are known exactly.
+There is no machine learning in it: the textures and the algorithm are known exactly. The camera
+maths and the odds of a false answer are worked through in [docs/how-it-works.md](docs/how-it-works.md).
 
 | `--blocks` | Blocks read | What varies on the top face |
 |---|---|---|
@@ -55,6 +56,11 @@ A few dozen blocks are far more than enough:
 ![Chance of a wrong position fitting, falling with the number of blocks read](docs/blocks-needed.png)
 
 ## Install
+
+On Windows, the [latest release](https://github.com/tsuyu122/grass-locator/releases/latest) has
+`grass-locator-gui.exe` (a window) and `grass-locator.exe` (the command line), with no Python to
+install. Everywhere else, install from the source.
+
 You need Python 3.10+, an OpenCL GPU driver (it comes with the normal AMD, Nvidia and Intel
 drivers), and the Minecraft version of the screenshot installed: the textures are read from your
 own game, none are included here.
@@ -136,14 +142,23 @@ The program never sees the position.
 | 1.21.4 | 28 | 28 | 0 | 0 |
 | **Total** | **271** | **263** | **8** | **0** |
 
+Harder conditions, 1.21.1:
+
+| Set | Screenshots | Correct | Refused | Wrong |
+|---|---|---|---|---|
+| HUD on, mobs in view, item in hand | 36 | 33 | 3 | 0 |
+| The held-out test saved as JPEG, quality 60 | 71 | 68 | 3 | 0 |
+| 12 of the held-out test, searching the whole +-100 000 area | 12 | 12 | 0 | 0 |
+
 Every refusal is for the same reason: too few blocks could be read for a unique answer.
 
 How to read these numbers:
 
-- The scenes are clean: no HUD, mobs or items in hand. Expect less from everyday screenshots.
+- The first table uses clean scenes; the second adds the HUD, mobs and an item in hand. All are
+  staged by the capture mod, not taken during normal play.
 - To keep the run short, the evaluation searches +-5000 blocks around a point drawn at random near
   the answer (`--window 5000`). The bar for accepting an answer stays that of the full
-  +-100 000 search.
+  +-100 000 search. Only the rows that say so search everything.
 
 Search speed, which decides how long a full search takes:
 

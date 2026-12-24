@@ -92,7 +92,20 @@ def modern(rng):
     return jobs + [j for j in underground(rng) if j["name"].endswith(("player-0", "player-1"))]
 
 
-SETS = {"smoke": smoke, "dev": mixed, "test": mixed, "blocks": underground,
+def everyday(rng):
+    """Screenshots as players share them: HUD, something in hand, animals around."""
+    items = ["grass_block", "diamond_sword", "torch", "oak_log", "iron_pickaxe", None]
+    jobs = []
+    for condition, mobs, plants in (("hud", 0, 0.05), ("mobs", 8, 0.05), ("busy", 16, 0.15)):
+        for n in range(12):
+            jobs.append(job(rng, f"{condition}-{n}", hud=True, item=rng.choice(items), mobs=mobs,
+                            camHeight=rng.choice([1.62, 1.62, 1.27]),
+                            pitch=round(rng.uniform(25, 50), 2), fov=rng.choice([70, 90, 110]),
+                            plants=plants, mix=0.3, terrace=True, width=1920, height=1017))
+    return jobs
+
+
+SETS = {"everyday": everyday, "smoke": smoke,"dev": mixed, "test": mixed, "blocks": underground,
         "blockstest": underground, "v1201": versions,
         "v1212": modern, "v1214": modern, "v1144": versions, "v1152": versions}
 

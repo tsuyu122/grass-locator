@@ -32,7 +32,9 @@ def versions():
 
 def command(path, version="auto", blocks="auto", radius="100000", y=("", "")):
     """The command line run for a picture."""
-    args = [sys.executable, "-u", "-m", "locator.cli", str(path)]
+    # the packaged program has no "python -m": it runs itself with --cli
+    run = ["--cli"] if getattr(sys, "frozen", False) else ["-u", "-m", "locator.cli"]
+    args = [sys.executable, *run, str(path)]
     if version != "auto":
         args += ["--version", version]
     if blocks != "auto":
@@ -165,6 +167,10 @@ class Window:
 
 
 def main():
+    if sys.argv[1:2] == ["--cli"]:
+        from .cli import main as cli
+        sys.stdout.reconfigure(line_buffering=True)
+        return cli(sys.argv[2:])
     try:
         from tkinterdnd2 import TkinterDnD
         root = TkinterDnD.Tk()

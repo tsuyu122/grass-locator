@@ -208,6 +208,59 @@ mod tests {
     use super::*;
 
     #[test]
+    fn matches_the_pick_recorded_from_the_game() {
+        // (x, y, z, quarter turns) drawn by Minecraft 1.21.1; turns are the number modulo 4
+        for (x, y, z, turns) in [
+            (76792, 97, -77358, 2),
+            (76820, 97, -77331, 3),
+            (-55821, 114, -40500, 2),
+            (-9890, 123, -7396, 3),
+            (45341, 75, 32323, 0),
+            (44482 - 11, 82, -91512, 0),
+        ] {
+            assert_eq!(number(x, y, z, false) % 4, turns, "{x} {y} {z}");
+        }
+    }
+
+    #[test]
+    fn both_algorithms_give_numbers_below_sixteen_and_differ() {
+        let mut same = 0;
+        for x in -500..500 {
+            let (old, new) = (number(x, 64, -x, false), number(x, 64, -x, true));
+            assert!(old < 16 && new < 16);
+            same += u32::from(old == new);
+        }
+        assert!(same < 200, "{same} of 1000 picks agree");
+    }
+
+    #[test]
+    fn turning_the_frame_four_times_changes_nothing() {
+        let obs = Obs { dx: 3, dy: 1, dz: -2, lut: 0, pen: [[0; 4]; 4] };
+        let quarter = orient(&obs, 1);
+        assert_eq!((quarter.dx, quarter.dz), (2, 3));
+        let full = orient(&obs, 4);
+        assert_eq!((full.dx, full.dy, full.dz), (3, 1, -2));
+    }
+
+    #[test]
+    fn the_thread_count_does_not_change_the_result() {
+        let obs: Vec<Obs> = (0..6)
+            .map(|n| Obs { dx: n, dy: 0, dz: -n, lut: 0xE4E4_E4E4, pen: [[0, 1, 2, 3]; 4] })
+            .collect();
+        let range = Range { x: (-300, 300), y: (60, 62), z: (-40, 40) };
+        let one = search(&obs, &range, 1, 2, 1_000_000, false);
+        let many = search(&obs, &range, 8, 2, 1_000_000, false);
+        assert_eq!(one.under_limit, many.under_limit);
+        let key = |h: &Hit| (h.penalty, h.x, h.y, h.z, h.turns);
+        let sorted = |r: &Result_| {
+            let mut all: Vec<_> = r.hits.iter().map(key).collect();
+            all.sort_unstable();
+            all
+        };
+        assert_eq!(sorted(&one), sorted(&many));
+    }
+
+    #[test]
     fn finds_a_synthetic_pattern_in_every_orientation() {
         let origin = (1234, 70, -5678);
         for (turns, modern) in (0..4).flat_map(|t| [(t, false), (t, true)]) {

@@ -1,0 +1,60 @@
+name: release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.11"
+      - run: cargo build --release --manifest-path core/Cargo.toml
+      - run: pip install ".[gui]" pyinstaller
+      - name: Build the programs
+        shell: bash
+        run: |
+          common="--noconfirm --onefile --add-data locator/search.cl;locator --add-binary core/target/release/grass-core.exe;core/target/release --collect-all tkinterdnd2"
+          pyinstaller $common --name grass-locator locate.py
+          pyinstaller $common --name grass-locator-gui --windowed gui_entry.py
+      - name: Check that the built program starts
+        shell: bash
+        run: dist/grass-locator.exe --help
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows
+          path: dist/*.exe
+
+  package:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.11"
+      - run: pip install build && python -m build
+      - uses: actions/upload-artifact@v4
+        with:
+          name: package
+          path: dist/*
+
+  publish:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [windows, package]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v5
+        with:
+          path: dist
+          merge-multiple: true
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: dist/*
+          generate_release_notes: true
