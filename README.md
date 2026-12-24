@@ -184,7 +184,8 @@ once the answer is clear.
 | Linux | kernels tested in CI with PoCL (OpenCL on the CPU) | tested in CI |
 | macOS, Intel | kernels tested in CI with Apple's OpenCL on the CPU | tested in CI |
 | macOS, Apple silicon | untested | tested in CI |
-| Nvidia and Intel GPUs | **untested** | |
+| Linux, Nvidia Tesla T4 | unit tests and 3 test-player screenshots (full area) found the right block | |
+| Intel GPUs | **untested** | |
 
 To check yours, run `python tools/bench.py` from a clone: every line must say `ok`.
 
