@@ -22,38 +22,45 @@ blocks that agree with this position: 100%; wrong positions expected to fit this
 
 The game reported `-76279.6 / 134 / 50562.9`, yaw -165.2, for that picture.
 
-## Why it works
+It works because the game draws some blocks in one of four ways, chosen by a pure function of the
+block's `x, y, z`, the same in every world. Each block read from the picture narrows the positions
+about four times, and a GPU tries them all. There is no machine learning in it. The blocks used, the
+camera maths and the odds of a false answer are in [docs/how-it-works.md](docs/how-it-works.md).
 
-The game draws some blocks in one of four ways, chosen by a pure function of the block's
-`x, y, z`. It is the same in every world and every seed, and for blocks a player placed too.
-Each block you can read gives 2 bits, so a few dozen of them single out one position among
-trillions.
+## Status
 
-1. **Calibrate**: find pitch, yaw, FOV and eye height from the texel grid of the ground.
-2. **Read**: un-project every block top and compare it with the possible appearances.
-3. **Search**: try every position and orientation on the GPU.
-4. **Decide**: answer only if it is very unlikely that another position fits as well by chance.
+Beta (see the [changelog](CHANGELOG.md)). It works on Java Edition 1.13 and newer, and refuses to
+answer when the picture does not single out one position. Most of the measurements below come from
+staged screenshots; pictures taken in normal play have been checked far less.
 
-There is no machine learning in it: the textures and the algorithm are known exactly. The camera
-maths and the odds of a false answer are worked through in [docs/how-it-works.md](docs/how-it-works.md).
+## Results
 
-| `--blocks` | Blocks read | What varies on the top face |
-|---|---|---|
-| `ground` | grass, dirt path (1.14+), dirt, sand | quarter turns |
-| `stone` | stone, deepslate, bedrock | mirrored or not, half turn or not |
-| `netherrack` | netherrack | quarter turns (16 model variants) |
+Screenshots taken at known positions, by the capture mod or, for 1.13.2, by the unmodified game.
+The program never sees the position.
 
-The group is guessed from the colours. Netherrack coordinates are Nether coordinates. Deepslate
-placed sideways by a player shows another face and is not recognised.
+| Set | Screenshots | Correct | Refused | Wrong |
+|---|---|---|---|---|
+| Held-out test, 1.21.1 (never used for tuning) | 71 | 69 | 2 | 0 |
+| Stone, deepslate, bedrock, netherrack, 1.21.1 | 48 | 46 | 2 | 0 |
+| 1.13.2 (unmodified game) | 24 | 23 | 1 | 0 |
+| 1.14.4 | 24 | 22 | 2 | 0 |
+| 1.15.2 | 24 | 23 | 1 | 0 |
+| 1.20.1 | 24 | 24 | 0 | 0 |
+| 1.21.2 | 28 | 28 | 0 | 0 |
+| 1.21.4 | 28 | 28 | 0 | 0 |
+| **Total** | **271** | **263** | **8** | **0** |
+| Harder, 1.21.1: HUD on, mobs in view, item in hand | 36 | 33 | 3 | 0 |
+| Harder, 1.21.1: The held-out test saved as JPEG, quality 60 | 71 | 68 | 3 | 0 |
+| Harder, 1.21.1: 12 of the held-out test, searching the whole +-100 000 area | 12 | 12 | 0 | 0 |
 
-This is what it read in that screenshot: every outlined block, and which way its texture was found
-to point.
+- The rows up to the total are clean scenes. The "Harder" rows reuse or vary 1.21.1 scenes and are
+  not part of the total. All scenes are staged by the capture mod or, for 1.13.2, by a script.
+- Every refusal is for the same reason: too few blocks could be read for a unique answer.
+- To keep the run short, the evaluation searches +-5000 blocks around a point drawn at random near
+  the answer (`--window 5000`). The bar for accepting an answer stays that of the full +-100 000
+  search. Only the row that says so searches everything.
 
-![The same screenshot with each block that was read outlined and marked with an arrow](docs/reading.jpg)
-
-A few dozen blocks are far more than enough:
-
-![Chance of a wrong position fitting, falling with the number of blocks read](docs/blocks-needed.png)
+Charts, search speed, supported versions and tested systems: [docs/results.md](docs/results.md).
 
 ## Install
 
@@ -92,9 +99,15 @@ cargo build --release --manifest-path core/Cargo.toml
 python locate.py screenshot.png --cpu --radius 5000 --y 62 80
 ```
 
-For an installed package, point `GRASS_CORE` to the built `grass-core` program.
+For an installed package, point `GRASS_CORE` to the built `grass-core` program. The command says
+why the GPU cannot be used before it falls back to the CPU. The Windows programs include the CPU
+search.
 
-## Options
+## Usage
+
+```
+grass-locator screenshot.png [options]
+```
 
 | Option | Meaning |
 |---|---|
@@ -114,7 +127,9 @@ the other algorithm on its own, which makes such a search take about twice as lo
 The exit code is 0 for a `FOUND` answer, 2 for an `APPROXIMATE` one (the position explains too few
 of the blocks to be trusted to the block) and 1 when there is no answer.
 
-## What makes a good screenshot
+When there is no answer, the line starting with `FAILED:` says why and what to try.
+
+### What makes a good screenshot
 
 - Ground close to the camera, looking down somewhat. F1 to hide the HUD if you can.
 - The more uncovered blocks the better: plants and mobs hide information.
@@ -123,78 +138,14 @@ of the blocks to be trusted to the block) and 1 when there is no answer.
 It does **not** work on distant landscapes where the camera looks at the horizon: there is no
 readable texel grid.
 
-## Measured results
-
-Screenshots taken at known positions, by the capture mod or, for 1.13.2, by the unmodified game.
-The program never sees the position.
-
-![Share of screenshots located correctly or refused, per test set](docs/results.png)
-
-| Set | Screenshots | Correct | Refused | Wrong |
-|---|---|---|---|---|
-| Held-out test, 1.21.1 (never used for tuning) | 71 | 69 | 2 | 0 |
-| Stone, deepslate, bedrock, netherrack, 1.21.1 | 48 | 46 | 2 | 0 |
-| 1.13.2 (unmodified game) | 24 | 23 | 1 | 0 |
-| 1.14.4 | 24 | 22 | 2 | 0 |
-| 1.15.2 | 24 | 23 | 1 | 0 |
-| 1.20.1 | 24 | 24 | 0 | 0 |
-| 1.21.2 | 28 | 28 | 0 | 0 |
-| 1.21.4 | 28 | 28 | 0 | 0 |
-| **Total** | **271** | **263** | **8** | **0** |
-
-Harder conditions, 1.21.1:
-
-| Set | Screenshots | Correct | Refused | Wrong |
-|---|---|---|---|---|
-| HUD on, mobs in view, item in hand | 36 | 33 | 3 | 0 |
-| The held-out test saved as JPEG, quality 60 | 71 | 68 | 3 | 0 |
-| 12 of the held-out test, searching the whole +-100 000 area | 12 | 12 | 0 | 0 |
-
-Every refusal is for the same reason: too few blocks could be read for a unique answer.
-
-How to read these numbers:
-
-- The first table uses clean scenes; the second adds the HUD, mobs and an item in hand. All are
-  staged by the capture mod, not taken during normal play.
-- To keep the run short, the evaluation searches +-5000 blocks around a point drawn at random near
-  the answer (`--window 5000`). The bar for accepting an answer stays that of the full
-  +-100 000 search. Only the rows that say so search everything.
-
-Search speed, which decides how long a full search takes:
-
-![Positions tested per second on CPU and GPU](docs/speed.png)
-
-A full +-100 000 search of one height band takes well under a minute on the GPU, and stops early
-once the answer is clear.
-
-## Supported versions
-
-| Versions | How they were checked |
-|---|---|
-| 1.14.4, 1.15.2, 1.20.1, 1.21.1, 1.21.2, 1.21.4 | screenshots with ground truth from the game: every recorded block face matches |
-| 1.13.2 | screenshots from the unmodified game, taken at known positions |
-| 1.16.5 | real player screenshots located correctly |
-| 1.13 to 1.21.11, 26.3, 26.4.1 (see `tools/check_versions.py`) | static check of the official jar: variant lists, textures, position hash |
-
-## Where the search runs
-
-| System | GPU (OpenCL) search | CPU search |
-|---|---|---|
-| Windows, AMD RX 6750 XT | used daily | tested in CI |
-| Linux | kernels tested in CI with PoCL (OpenCL on the CPU) | tested in CI |
-| macOS, Intel | kernels tested in CI with Apple's OpenCL on the CPU | tested in CI |
-| macOS, Apple silicon | untested | tested in CI |
-| Linux, Nvidia Tesla T4 | unit tests and 3 test-player screenshots (full area) found the right block | |
-| Intel GPUs | **untested** | |
-
-To check yours, run `python tools/bench.py` from a clone: every line must say `ok`.
-
-## Limits
+## Limitations
 
 - Java Edition only. Bedrock Edition and Sodium before 0.5 pick variants differently.
 - Coordinates within 100 000 blocks of 0,0 by default. Larger areas need more legible blocks and
   take longer.
 - Resource packs, shaders and snow break the reading.
+- It needs ground close to the camera: a view of the horizon has no readable texel grid.
+- Intel GPUs are untested, and so is the GPU search on Apple silicon.
 
 ## Development
 

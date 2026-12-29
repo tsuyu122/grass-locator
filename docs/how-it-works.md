@@ -21,6 +21,26 @@ The world seed does not appear anywhere. One block read from a picture is worth 
 heights and four camera directions, is about 1.8 × 10^13 candidates, or 44 bits. Some thirty
 clean blocks are enough.
 
+## Blocks that are read
+
+| `--blocks` | Blocks read | What varies on the top face |
+|---|---|---|
+| `ground` | grass, dirt path (1.14+), dirt, sand | quarter turns |
+| `stone` | stone, deepslate, bedrock | mirrored or not, half turn or not |
+| `netherrack` | netherrack | quarter turns (16 model variants) |
+
+The group is guessed from the colours. Netherrack coordinates are Nether coordinates. Deepslate
+placed sideways by a player shows another face and is not recognised.
+
+This is what it read in the example screenshot of the README: every outlined block, and which way
+its texture was found to point.
+
+![The same screenshot with each block that was read outlined and marked with an arrow](reading.jpg)
+
+A few dozen blocks are far more than enough:
+
+![Chance of a wrong position fitting, falling with the number of blocks read](blocks-needed.png)
+
 ## 2. Finding the camera
 
 To read a block we must know where each of its 16 × 16 texels lands on the screen. The camera is a
