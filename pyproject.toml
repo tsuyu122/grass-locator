@@ -4,12 +4,31 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "grass-locator"
-version = "0.1.0"
+version = "0.1.1"
 description = "Find where a Minecraft screenshot was taken from the block textures on the ground"
 readme = "README.md"
 license = { text = "MIT" }
 requires-python = ">=3.10"
 dependencies = ["numpy>=1.26", "opencv-python>=4.8", "scipy>=1.11", "pyopencl>=2024.1"]
+keywords = ["minecraft", "screenshot", "coordinates", "opencl"]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Environment :: Console",
+    "Environment :: GPU",
+    "Intended Audience :: End Users/Desktop",
+    "Operating System :: MacOS",
+    "Operating System :: Microsoft :: Windows",
+    "Operating System :: POSIX :: Linux",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Rust",
+    "Topic :: Games/Entertainment",
+    "Topic :: Scientific/Engineering :: Image Recognition",
+]
+
+[project.urls]
+Homepage = "https://github.com/tsuyu122/grass-locator"
+Issues = "https://github.com/tsuyu122/grass-locator/issues"
+Changelog = "https://github.com/tsuyu122/grass-locator/blob/main/CHANGELOG.md"
 
 [project.optional-dependencies]
 gui = ["pillow>=10", "tkinterdnd2>=0.4"]
