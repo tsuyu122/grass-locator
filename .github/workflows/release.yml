@@ -27,7 +27,7 @@ jobs:
       - name: Check that the built program starts
         shell: bash
         run: dist/grass-locator.exe --help
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         with:
           name: windows
           path: dist/*.exe
@@ -40,7 +40,7 @@ jobs:
         with:
           python-version: "3.11"
       - run: pip install build && python -m build
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         with:
           name: package
           path: dist/*
@@ -50,11 +50,11 @@ jobs:
     needs: [windows, package]
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/download-artifact@v5
+      - uses: actions/download-artifact@v7
         with:
           path: dist
           merge-multiple: true
-      - uses: softprops/action-gh-release@v2
+      - uses: softprops/action-gh-release@v3
         with:
           files: dist/*
           generate_release_notes: true
