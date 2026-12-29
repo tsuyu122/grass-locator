@@ -5,15 +5,24 @@ from functools import lru_cache
 from pathlib import Path
 
 import numpy as np
-import pyopencl as cl
+
+try:
+    import pyopencl as cl
+except ImportError as error:  # e.g. the system has no OpenCL library to load
+    cl, IMPORT_ERROR = None, error
 
 CAPACITY = 4096
 FILTER_BLOCKS = 16    # most blocks the table pass requires to have the right parity
 FILTER_MINIMUM = 12   # with fewer blocks on one level the exact pass is used instead
+DRIVER_ADVICE = ("To use the GPU, install or update the graphics driver from AMD, Nvidia or Intel "
+                 "(on Linux, also the OpenCL package for the GPU, such as nvidia-opencl-icd, "
+                 "mesa-opencl-icd or intel-opencl-icd).")
 
 
 @lru_cache(maxsize=1)
 def _context():
+    if cl is None:
+        raise RuntimeError(f"pyopencl cannot be loaded: {IMPORT_ERROR}")
     devices = []
     for platform in cl.get_platforms():
         # one type at a time: some drivers reject the query for all types at once
@@ -42,12 +51,23 @@ def _device(modern=False):
     return device, context, queue, {name: cl.Kernel(program, name) for name in names}
 
 
-def available():
+def problem():
+    """None if the GPU search can run, else what is wrong and what to do about it."""
+    try:
+        _context()
+    except Exception as error:  # no driver or no GPU
+        return f"the GPU cannot be used: {error}. {DRIVER_ADVICE}"
     try:
         _device()
-        return True
-    except Exception:  # no driver, no GPU or a kernel that does not build
-        return False
+    except Exception as error:  # the kernels do not build
+        first = (str(error).strip().splitlines() or [type(error).__name__])[0]
+        return (f"the search kernels do not build on this OpenCL device: {first}. "
+                "Updating the graphics driver may fix it.")
+    return None
+
+
+def available():
+    return problem() is None
 
 
 def device_name():

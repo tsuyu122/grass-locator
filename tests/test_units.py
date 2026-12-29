@@ -1,15 +1,21 @@
 """Small tests of the parts of the pipeline: camera, reading, calibration and the odds."""
+import contextlib
+import io
 import itertools
+import os
 import sys
+import tempfile
 import unittest
+import zipfile
 from pathlib import Path
+from unittest import mock
 
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from locator import calibrate, pipeline, read, textures  # noqa: E402
+from locator import calibrate, cli, gpu, pipeline, read, textures  # noqa: E402
 from locator.camera import Camera  # noqa: E402
 from test_pipeline import CAMERA, FAKE_TEXTURE, fake_top, render  # noqa: E402
 
@@ -145,6 +151,88 @@ class OddsTest(unittest.TestCase):
         self.assertTrue(pipeline.confident(reading, [{"penalty": 0}, {"penalty": 400}]))
         self.assertFalse(pipeline.confident(reading, [{"penalty": 0}, {"penalty": 0}]))
         self.assertFalse(pipeline.confident(reading, []))
+
+
+class ErrorMessageTest(unittest.TestCase):
+    """What can go wrong on someone else's computer says what to do about it."""
+
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.home = Path(folder.name)
+        patch = mock.patch.dict(os.environ, {"MINECRAFT_DIR": str(self.home)})
+        patch.start()
+        self.addCleanup(patch.stop)
+        textures.top.cache_clear()
+        self.addCleanup(textures.top.cache_clear)
+
+    def jar(self, version, content=None):
+        path = self.home / "versions" / version / f"{version}.jar"
+        path.parent.mkdir(parents=True)
+        if content is None:
+            zipfile.ZipFile(path, "w").close()  # a jar without textures
+        else:
+            path.write_bytes(content)
+
+    def test_no_game_installed(self):
+        with self.assertRaisesRegex(FileNotFoundError, "set MINECRAFT_DIR"):
+            textures.default_version()
+
+    def test_missing_version_lists_the_installed_ones(self):
+        self.jar("1.20.1")
+        with self.assertRaisesRegex(FileNotFoundError, r"--version \(installed: 1\.20\.1\)"):
+            textures.top("grass", "1.21.4")
+
+    def test_jar_without_the_textures(self):
+        self.jar("1.20.1")
+        for group in textures.GROUPS:
+            with self.assertRaisesRegex(ValueError, "no .* texture in .*--version"):
+                textures.calibration_templates(group, "1.20.1")
+
+    def test_damaged_jar(self):
+        self.jar("1.20.1", b"half a download")
+        with self.assertRaisesRegex(ValueError, "damaged. Delete it"):
+            textures.top("grass", "1.20.1")
+
+    def test_version_before_1_13(self):
+        with self.assertRaisesRegex(ValueError, "only 1.13 and newer"):
+            textures.calibration_templates("ground", "1.12.2")
+
+    def test_unreadable_picture(self):
+        empty = self.home / "empty.png"
+        empty.touch()
+        for path, message in ((self.home / "missing.png", "Check the path"),
+                              (empty, "not a picture")):
+            with self.assertRaisesRegex(SystemExit, message):
+                cli.load_image(str(path))
+
+    def test_no_opencl_driver(self):
+        with mock.patch.object(gpu, "_context", side_effect=RuntimeError("no OpenCL GPU")):
+            self.assertRegex(gpu.problem(), "no OpenCL GPU.*graphics driver")
+            self.assertFalse(gpu.available())
+
+    def test_kernels_that_do_not_build(self):
+        with mock.patch.object(gpu, "_context"), \
+                mock.patch.object(gpu, "_device", side_effect=RuntimeError("build failed\nlog")):
+            self.assertRegex(gpu.problem(), "do not build.*: build failed\\. Updating")
+
+    def test_falling_back_to_the_cpu_says_why(self):
+        reading = reading_with([np.tile([0, 20, 20, 20], (4, 1))] * 40)
+        args = cli.parse(["shot.png", "--radius", "100"])
+        output = io.StringIO()
+        with mock.patch.object(gpu, "problem", return_value="install a driver"), \
+                mock.patch.object(cli, "search_cpu", return_value=[]), \
+                contextlib.redirect_stdout(output):
+            cli.locate(reading, args, "ground")
+        self.assertIn("install a driver", output.getvalue())
+
+    def test_missing_cpu_program(self):
+        reading = reading_with([np.tile([0, 20, 20, 20], (4, 1))])
+        nowhere = self.home / "grass-core"
+        for variable, message in (("", "not built"), (str(nowhere), "GRASS_CORE is ")):
+            with mock.patch.dict(os.environ, {"GRASS_CORE": variable}), \
+                    self.assertRaisesRegex(SystemExit, message):
+                pipeline.search_cpu(reading, (0, 1), (0, 1), (0, 1), core=nowhere)
 
 
 if __name__ == "__main__":

@@ -77,38 +77,68 @@ def is_modern(version):
     return bool(match) and version_key(match.group()) >= MODERN
 
 
+def installed_versions():
+    """Names of the versions whose jar is in the game folder."""
+    folder = minecraft_dir() / "versions"
+    return [p.name for p in folder.glob("*") if (p / f"{p.name}.jar").exists()]
+
+
+def folder_hint():
+    """Where the game is looked for, and how to point somewhere else."""
+    origin = "from MINECRAFT_DIR" if os.environ.get("MINECRAFT_DIR") else "the default folder"
+    return (f"The game folder is {minecraft_dir()} ({origin}). If yours is elsewhere, set "
+            "MINECRAFT_DIR to the folder that contains \"versions\".")
+
+
 def default_version():
     """1.21.1 if installed, else the newest supported version that is."""
-    folder = minecraft_dir() / "versions"
-    installed = [p.name for p in folder.glob("*") if (p / f"{p.name}.jar").exists()]
+    installed = installed_versions()
     supported = [v for v in installed if version_key(v) >= (1, 13)]
     if "1.21.1" in supported:
         return "1.21.1"
     if not supported:
         raise FileNotFoundError(
-            f"no Minecraft 1.13 or newer found in {folder}. Run one once, or set MINECRAFT_DIR.")
+            "no Minecraft 1.13 or newer found. Start one once from the launcher so that it is "
+            f"downloaded. {folder_hint()}")
     return max(supported, key=version_key)
 
 
 def jar_path(version):
     jar = minecraft_dir() / "versions" / version / f"{version}.jar"
     if not jar.exists():
+        found = ", ".join(sorted(installed_versions(), key=version_key)) or "none"
         raise FileNotFoundError(
-            f"{jar} not found. Run Minecraft {version} once, or set MINECRAFT_DIR.")
+            f"{jar} not found. Start Minecraft {version} once from the launcher, or choose an "
+            f"installed version with --version (installed: {found}). {folder_hint()}")
     return jar
 
 
 @lru_cache(maxsize=None)
 def top(surface="grass", version="1.21.1"):
     """16x16 grayscale top texture (float32), or None if the version does not have the block."""
-    with zipfile.ZipFile(jar_path(version)) as archive:
-        names = set(archive.namelist())
-        for name in SURFACES[surface].files:
-            member = f"{FOLDER}{name}.png"
-            if member in names:
-                raw = np.frombuffer(archive.read(member), np.uint8)
-                return cv2.imdecode(raw, cv2.IMREAD_GRAYSCALE).astype(np.float32)
+    key = version_key(version)
+    if key and key < (1, 13):
+        raise ValueError(f"Minecraft {version} is not supported: only 1.13 and newer. Give the "
+                         "version the screenshot is from with --version.")
+    jar = jar_path(version)
+    try:
+        with zipfile.ZipFile(jar) as archive:
+            names = set(archive.namelist())
+            for name in SURFACES[surface].files:
+                member = f"{FOLDER}{name}.png"
+                if member in names:
+                    raw = np.frombuffer(archive.read(member), np.uint8)
+                    return cv2.imdecode(raw, cv2.IMREAD_GRAYSCALE).astype(np.float32)
+    except zipfile.BadZipFile:
+        raise ValueError(f"{jar} is damaged. Delete it and start Minecraft {version} from the "
+                         "launcher to download it again.") from None
     return None
+
+
+def no_textures(what, version):
+    """The error for a jar without the block textures, usually that of a mod loader."""
+    return ValueError(f"no {what} texture in {jar_path(version)}. Use --version with an unmodified "
+                      "game version, 1.13 or newer (not a mod loader profile).")
 
 
 def present(group, version="1.21.1"):
@@ -131,6 +161,8 @@ def appearances(surface="grass", version="1.21.1"):
     on a block showing appearance k. Identical pictures are listed once.
     """
     texture = top(surface, version)
+    if texture is None:
+        raise no_textures(surface, version)
     templates, index = [], np.zeros((4, 4), int)
     for turn in range(4):
         for k, code in enumerate(SURFACES[surface].orientations):
@@ -148,6 +180,8 @@ def appearances(surface="grass", version="1.21.1"):
 def calibration_templates(group="ground", version="1.21.1"):
     """Pictures the camera calibration matches blocks against."""
     names = ["grass"] if group == "ground" else present(group, version)
+    if not names:
+        raise no_textures(group, version)
     return np.concatenate([appearances(name, version)[0] for name in names])
 
 

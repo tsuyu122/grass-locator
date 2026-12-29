@@ -163,8 +163,13 @@ def read_image(bgr, version="1.21.1", params=None, corners=None, log=lambda *_: 
 def search_cpu(reading, x, y, z, core=CORE, top=3):
     """CPU search over inclusive ranges. Returns (hits, how many positions were under the limit)."""
     if not Path(core).exists():
-        raise SystemExit("FAILED: no OpenCL GPU and no CPU search built. From a clone of the "
-                         "repository run: cargo build --release --manifest-path core/Cargo.toml")
+        configured = os.environ.get("GRASS_CORE")
+        where = (f"GRASS_CORE is {configured}, but there is no program there." if configured
+                 else "The CPU search program is not built.")
+        raise SystemExit(f"FAILED: {where} From a clone of the repository run: cargo build "
+                         "--release --manifest-path core/Cargo.toml, then set GRASS_CORE to "
+                         "core/target/release/grass-core (.exe on Windows) if grass-locator is "
+                         "installed elsewhere.")
     lines = [f"{dx} {dy} {dz} {lut} " + " ".join(map(str, p.ravel()))
              for (dx, dz, dy), lut, p in zip(reading.offsets, reading.luts, reading.penalties)]
     limit = int(0.35 * reading.penalties.mean(axis=2).min(axis=1).sum())

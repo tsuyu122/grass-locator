@@ -89,7 +89,10 @@ def locate(reading, args, group):
     space = pipeline.candidates(args.radius, sum(b - a + 1 for a, b in bands))
     if pipeline.expected_false(reading, 0, space) > 0.01:
         sys.exit(f"FAILED: {too_few_blocks(reading)}")
-    if args.cpu or not gpu.available():
+    problem = None if args.cpu else gpu.problem()
+    if problem:
+        say(problem)
+    if args.cpu or problem:
         return search_cpu(reading, args.radius, bands), space
     return search_gpu(reading, rings, bands, space), space
 
@@ -125,7 +128,12 @@ def too_few_blocks(reading):
 
 
 def load_image(path):
-    image = cv2.imdecode(np.fromfile(path, np.uint8), cv2.IMREAD_COLOR)
+    try:
+        data = np.fromfile(path, np.uint8)
+    except OSError as error:
+        sys.exit(f"FAILED: cannot read {path} ({error.strerror or error}). Check the path to the "
+                 "screenshot.")
+    image = cv2.imdecode(data, cv2.IMREAD_COLOR) if data.size else None
     if image is None:
         sys.exit(f"FAILED: {path} is not a picture I can open (use PNG, JPEG or WebP)")
     return image
